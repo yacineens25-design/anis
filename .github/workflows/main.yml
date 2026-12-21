@@ -31,6 +31,39 @@ jobs:
           cp /tmp/Manifest.bak android/app/src/main/AndroidManifest.xml
           sed -i 's#</manifest>#    <queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>\n</manifest>#' android/app/src/main/AndroidManifest.xml
 
+      - name: Force compileSdk 36 for all plugins
+        run: |
+          if [ -f android/build.gradle.kts ]; then
+            cat >> android/build.gradle.kts <<'EOF'
+
+          subprojects {
+              if (name != "app") {
+                  afterEvaluate {
+                      val ext = extensions.findByName("android")
+                      if (ext != null) {
+                          ext.javaClass
+                              .getMethod("compileSdkVersion", Int::class.javaPrimitiveType)
+                              .invoke(ext, 36)
+                      }
+                  }
+              }
+          }
+          EOF
+          else
+            cat >> android/build.gradle <<'EOF'
+
+          subprojects {
+              if (project.name != 'app') {
+                  afterEvaluate { p ->
+                      if (p.hasProperty('android')) {
+                          p.android.compileSdkVersion 36
+                      }
+                  }
+              }
+          }
+          EOF
+          fi
+
       - run: flutter pub get
 
       - run: flutter build apk --release
