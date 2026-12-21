@@ -23,9 +23,15 @@ jobs:
 
       - name: Generate missing Android files
         run: |
-          cp android/app/src/main/AndroidManifest.xml /tmp/Manifest.bak
+          if [ -f android/app/src/main/AndroidManifest.xml ]; then
+            cp android/app/src/main/AndroidManifest.xml /tmp/Manifest.bak
+          fi
           flutter create --platforms=android --project-name yassine_khenniche .
-          cp /tmp/Manifest.bak android/app/src/main/AndroidManifest.xml
+          if [ -f /tmp/Manifest.bak ]; then
+            cp /tmp/Manifest.bak android/app/src/main/AndroidManifest.xml
+          else
+            sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          fi
 
       - run: flutter pub get
 
