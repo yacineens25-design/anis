@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -169,6 +170,10 @@ class _ExcelHomeState extends State<ExcelHome> {
   List<String> sheetNames = [];
   List<List<String>> rows = [];
   int selectedRow = 1;
+  int startRow = 1;
+  int tapCount = 0;
+  String tappedCell = '';
+  Timer? tapTimer;
   int selectedCol = 1;
   int nameColumn = 0;
   int targetColumn = 1;
@@ -227,6 +232,7 @@ class _ExcelHomeState extends State<ExcelHome> {
       while (row.length < width) { row.add(''); }
     }
     selectedRow = rows.length > 1 ? 1 : 0;
+    startRow = selectedRow;
     selectedCol = rows.isNotEmpty && rows.first.length > 1 ? 1 : 0;
     targetColumn = selectedCol;
   }
@@ -317,7 +323,25 @@ class _ExcelHomeState extends State<ExcelHome> {
 
   void _moveNext() {
     if (verticalMove) {
-      selectedRow = selectedRow + 1 < rows.length ? selectedRow + 1 : selectedRow;
+      var lastRow = rows.length - 1;
+      while (lastRow > 0 && cell(lastRow, nameColumn).trim().isEmpty) {
+        lastRow--;
+      }
+      if (selectedRow < lastRow) {
+        selectedRow++;
+        return;
+      }
+      var next = targetColumn + 1;
+      while (next == nameColumn || next == nameColumn2) {
+        next++;
+      }
+      if (next < rows.first.length) {
+        targetColumn = next;
+        selectedCol = next;
+        selectedRow = startRow < rows.length ? startRow : 0;
+      } else {
+        _message(tx('اكتملت تعبئة كل الأعمدة', 'All columns are filled'));
+      }
     } else {
       final maxCols = rows.isEmpty ? 0 : rows.first.length;
       selectedCol = selectedCol + 1 < maxCols ? selectedCol + 1 : selectedCol;
@@ -356,6 +380,63 @@ class _ExcelHomeState extends State<ExcelHome> {
     }
   }
 
+  // 1 tap selects, 2 taps show the full text, 3 taps edit the cell.
+  void handleCellTap(int r, int c) {
+    final key = '$r:$c';
+    tapCount = key == tappedCell ? tapCount + 1 : 1;
+    tappedCell = key;
+    tapTimer?.cancel();
+    if (tapCount == 3) {
+      tapCount = 0;
+      editCell(r, c);
+      return;
+    }
+    tapTimer = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      final taps = tapCount;
+      tapCount = 0;
+      if (taps == 2) {
+        showFullText(rows[r][c]);
+      } else {
+        setState(() {
+          selectedRow = r;
+          startRow = r;
+          selectedCol = c;
+          targetColumn = c;
+        });
+      }
+    });
+  }
+
+  Future<void> editCell(int r, int c) async {
+    var value = rows[r][c];
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tx('تصحيح الخانة', 'Edit cell')),
+        content: TextFormField(
+          initialValue: value,
+          autofocus: true,
+          minLines: 1,
+          maxLines: 4,
+          onChanged: (v) => value = v,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tx('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, value),
+            child: Text(tx('حفظ', 'Save')),
+          ),
+        ],
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() => rows[r][c] = result.trim());
+  }
+
   void showFullText(String text) {
     if (text.trim().isEmpty) return;
     showDialog<void>(
@@ -377,6 +458,7 @@ class _ExcelHomeState extends State<ExcelHome> {
     speech.stop();
     manualController.dispose();
     tableZoom.dispose();
+    tapTimer?.cancel();
     super.dispose();
   }
 
@@ -481,16 +563,8 @@ class _ExcelHomeState extends State<ExcelHome> {
             Card(child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(tx('إعدادات التعبئة', 'Entry settings'), style: TextStyle(
+                Text(tx('الإدخال اليدوي', 'Manual entry'), style: const TextStyle(
                   fontWeight: FontWeight.bold, color: navy)),
-                SegmentedButton<bool>(
-                  segments: [
-                    ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
-                    ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
-                  ],
-                  selected: {verticalMove},
-                  onSelectionChanged: (v) => setState(() => verticalMove = v.first),
-                ),
                 const SizedBox(height: 8),
                 SegmentedButton<String>(
                   segments: const [
@@ -535,8 +609,16 @@ class _ExcelHomeState extends State<ExcelHome> {
             Card(child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(tx('الإدخال اليدوي', 'Manual entry'), style: const TextStyle(
+                Text(tx('إعدادات التعبئة', 'Entry settings'), style: TextStyle(
                   fontWeight: FontWeight.bold, color: navy)),
+                SegmentedButton<bool>(
+                  segments: [
+                    ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
+                    ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
+                  ],
+                  selected: {verticalMove},
+                  onSelectionChanged: (v) => setState(() => verticalMove = v.first),
+                ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: manualController,
@@ -588,22 +670,18 @@ class _ExcelHomeState extends State<ExcelHome> {
                       onDoubleTap: () => showFullText(headers[c]),
                       child: Text(headers[c].isEmpty ? 'عمود ${c+1}' : shortText(headers[c])),
                     ))),
-                  rows: List.generate(rows.length > 30 ? 30 : rows.length, (r) =>
+                  rows: List.generate(rows.length, (r) =>
                     DataRow(
                       selected: r == selectedRow,
                       onSelectChanged: (_) => setState(() {
                         selectedRow = r;
+                        startRow = r;
                         selectedCol = 0;
                       }),
                       cells: List.generate(rows[r].length, (c) =>
                         DataCell(
                           Text(shortText(rows[r][c]), overflow: TextOverflow.ellipsis),
-                          onDoubleTap: () => showFullText(rows[r][c]),
-                          onTap: () => setState(() {
-                            selectedRow = r;
-                            selectedCol = c;
-                            targetColumn = c;
-                          }),
+                          onTap: () => handleCellTap(r, c),
                         )),
                     )),
                 ),
