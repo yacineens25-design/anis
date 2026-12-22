@@ -1,54 +1,462 @@
-name: Build APK
-on: [push, workflow_dispatch]
+import 'dart:io';
+import 'dart:typed_data';
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+import 'package:excel/excel.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+void main() => runApp(const YassineApp());
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+const navy = Color(0xFF071B49);
+const gold = Color(0xFFF2C85C);
 
-      - name: Find project folder
-        run: |
-          FILE=$(find . -name pubspec.yaml -not -path '*/.*' | head -n1)
-          if [ -z "$FILE" ]; then echo "pubspec.yaml not found"; exit 1; fi
-          echo "APP_DIR=$(dirname "$FILE")" >> "$GITHUB_ENV"
+class YassineApp extends StatelessWidget {
+  const YassineApp({super.key});
 
-      - name: Generate missing Android files
-        run: |
-          cd "$APP_DIR"
-          cp android/app/src/main/AndroidManifest.xml /tmp/Manifest.bak
-          flutter create --platforms=android --project-name yassine_khenniche .
-          cp /tmp/Manifest.bak android/app/src/main/AndroidManifest.xml
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'YASSINE KHENNICHE',
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: navy),
+        scaffoldBackgroundColor: const Color(0xFFF4F6FA),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: navy, foregroundColor: Colors.white,
+          centerTitle: true,
+        ),
+      ),
+      home: const ExcelHome(),
+    );
+  }
+}
 
-      - name: Force compileSdk 36 for all plugins
-        run: |
-          cd "$APP_DIR/android"
-          F=build.gradle.kts
-          {
-            echo 'subprojects {'
-            echo '    afterEvaluate {'
-            echo '        extensions.findByName("android")?.withGroovyBuilder { "compileSdkVersion"(36) }'
-            echo '    }'
-            echo '}'
-            cat $F
-          } > /tmp/b && mv /tmp/b $F
+class ExcelHome extends StatefulWidget {
+  const ExcelHome({super.key});
+  @override
+  State<ExcelHome> createState() => _ExcelHomeState();
+}
 
-      - name: Build APK
-        run: |
-          cd "$APP_DIR"
-          flutter pub get
-          flutter build apk --release
+class _ExcelHomeState extends State<ExcelHome> {
+  final stt.SpeechToText speech = stt.SpeechToText();
+  final FlutterTts tts = FlutterTts();
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-apk
-          path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+  Excel? workbook;
+  String? fileName;
+  String? activeSheet;
+  List<String> sheetNames = [];
+  List<List<String>> rows = [];
+  int selectedRow = 1;
+  int selectedCol = 1;
+  int nameColumn = 0;
+  int targetColumn = 1;
+  bool verticalMove = true;
+  bool listening = false;
+  String recognized = '';
+  String language = 'ar';
+  String status = 'استورد ملف Excel للبدء';
+  final TextEditingController manualController = TextEditingController();
+
+  String tx(String ar, String en) => language == 'en' ? en : ar;
+
+  List<String> get headers =>
+      rows.isNotEmpty ? rows.first : <String>[];
+
+  String cell(int r, int c) =>
+      r < rows.length && c < rows[r].length ? rows[r][c] : '';
+
+  Future<void> importExcel() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+      withData: true,
+    );
+    if (result == null || result.files.single.bytes == null) return;
+    try {
+      final bytes = result.files.single.bytes!;
+      final book = Excel.decodeBytes(bytes);
+      final names = book.tables.keys.toList();
+      if (names.isEmpty) throw Exception('لا توجد أوراق عمل في الملف');
+      setState(() {
+        workbook = book;
+        fileName = result.files.single.name;
+        sheetNames = names;
+        activeSheet = names.first;
+        _loadSheet(names.first);
+        status = 'تم استيراد الملف بنجاح';
+      });
+    } catch (e) {
+      _message('تعذر فتح الملف: $e');
+    }
+  }
+
+  void _loadSheet(String name) {
+    final table = workbook?.tables[name];
+    if (table == null) return;
+    rows = table.rows.map((row) =>
+      row.map((v) => v?.value?.toString() ?? '').toList()
+    ).toList();
+    final width = rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
+    for (final row in rows) {
+      while (row.length < width) { row.add(''); }
+    }
+    selectedRow = rows.length > 1 ? 1 : 0;
+    selectedCol = rows.isNotEmpty && rows.first.length > 1 ? 1 : 0;
+    targetColumn = selectedCol;
+  }
+
+  Future<void> chooseSheet(String name) async {
+    if (workbook == null) return;
+    setState(() {
+      activeSheet = name;
+      _loadSheet(name);
+      status = 'الورقة الحالية: $name';
+    });
+  }
+
+  Future<void> speakStudentName() async {
+    if (rows.isEmpty || selectedRow >= rows.length) return;
+    final name = cell(selectedRow, nameColumn);
+    if (name.trim().isEmpty) {
+      _message('لا يوجد اسم في عمود الأسماء لهذا الصف');
+      return;
+    }
+    await tts.setLanguage(language == 'ar' ? 'ar-SA' : language == 'en' ? 'en-US' : 'fr-FR');
+    await tts.speak(name);
+  }
+
+  Future<void> startListening() async {
+    final available = await speech.initialize(
+      onStatus: (s) => setState(() => listening = s == 'listening'),
+      onError: (e) => setState(() {
+        listening = false;
+        status = 'تعذر التعرف على الصوت: ${e.errorMsg}';
+      }),
+    );
+    if (!available) {
+      _message('التعرف الصوتي غير متاح. تحقق من صلاحية الميكروفون.');
+      return;
+    }
+    setState(() { recognized = ''; listening = true; });
+    await speech.listen(
+      localeId: language == 'ar' ? 'ar_SA' : language == 'en' ? 'en_US' : 'fr_FR',
+      onResult: (result) => setState(() {
+        recognized = result.recognizedWords;
+      }),
+    );
+  }
+
+  void stopListening() {
+    speech.stop();
+    setState(() => listening = false);
+  }
+
+  String normalizeNumber(String input) {
+    var s = input.trim().replaceAll(',', '.').replaceAll('٫', '.');
+    // Convert common Arabic-Indic digits to Western digits.
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    for (var i = 0; i < arabic.length; i++) {
+      s = s.replaceAll(arabic[i], '$i');
+    }
+    const persian = '۰۱۲۳۴۵۶۷۸۹';
+    for (var i = 0; i < persian.length; i++) {
+      s = s.replaceAll(persian[i], '$i');
+    }
+    // Numeric strings remain numeric; spoken number words require confirmation
+    // and a dedicated number parser before they can be converted safely.
+    return s;
+  }
+
+  bool get recognizedIsNumeric =>
+      double.tryParse(normalizeNumber(recognized)) != null;
+
+  void applyRecognized() {
+    final value = recognized.trim();
+    if (rows.isEmpty || value.isEmpty) return;
+    _saveValue(value);
+    setState(() {
+      recognized = '';
+      manualController.clear();
+      _moveNext();
+      status = tx('تم تسجيل القيمة', 'Value saved');
+    });
+  }
+
+  void applyManual() {
+    final value = manualController.text.trim();
+    if (rows.isEmpty || value.isEmpty) return;
+    _saveValue(value);
+    setState(() {
+      manualController.clear();
+      _moveNext();
+      status = tx('تم تسجيل النص يدوياً', 'Text entered manually');
+    });
+  }
+
+  void _saveValue(String value) {
+    while (rows[selectedRow].length <= targetColumn) {
+      rows[selectedRow].add('');
+    }
+    rows[selectedRow][targetColumn] = value;
+  }
+
+  void _moveNext() {
+    if (verticalMove) {
+      selectedRow = selectedRow + 1 < rows.length ? selectedRow + 1 : selectedRow;
+    } else {
+      final maxCols = rows.isEmpty ? 0 : rows.first.length;
+      selectedCol = selectedCol + 1 < maxCols ? selectedCol + 1 : selectedCol;
+      targetColumn = selectedCol;
+    }
+  }
+
+  void _message(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> exportExcel() async {
+    if (workbook == null || activeSheet == null) {
+      _message('استورد ملفاً أولاً');
+      return;
+    }
+    try {
+      final table = workbook!.tables[activeSheet!]!;
+      for (var r = 0; r < rows.length; r++) {
+        for (var c = 0; c < rows[r].length; c++) {
+          final value = rows[r][c];
+          final number = double.tryParse(value);
+          table.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r))
+            .value = number == null ? TextCellValue(value) : DoubleCellValue(number);
+        }
+      }
+      final encoded = workbook!.encode();
+      if (encoded == null) throw Exception('فشل إنشاء ملف Excel');
+      final dir = await Directory.systemTemp.createTemp('yassine_excel_');
+      final path = '${dir.path}/filled_${fileName ?? "workbook.xlsx"}';
+      await File(path).writeAsBytes(encoded);
+      await Share.shareXFiles([XFile(path)], text: 'ملف Excel بعد التعبئة');
+      setState(() => status = 'تم تجهيز الملف للتصدير');
+    } catch (e) {
+      _message('تعذر تصدير الملف: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    speech.stop();
+    tts.stop();
+    manualController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final student = rows.isNotEmpty && selectedRow < rows.length
+        ? cell(selectedRow, nameColumn) : '—';
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(children: [
+          Text(tx('ياسين خنيش', 'Yassine Khenniche'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          const Text('YASSINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
+        ]),
+        actions: [
+          IconButton(onPressed: importExcel, icon: const Icon(Icons.file_open)),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: navy, borderRadius: BorderRadius.circular(20)),
+            child: Column(children: [
+              const Icon(Icons.school, color: gold, size: 38),
+              const SizedBox(height: 8),
+              Text(tx('مساعد التعبئة الصوتية لملفات Excel', 'Voice-assisted Excel Entry'),
+                style: const TextStyle(color: Colors.white, fontSize: 17,
+                  fontWeight: FontWeight.bold)),
+              Text(tx('المدرسة العليا للأساتذة', 'Higher School for Teachers'),
+                style: const TextStyle(color: gold, fontSize: 12)),
+            ]),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: importExcel,
+            icon: const Icon(Icons.upload_file),
+            label: Text(tx('استيراد ملف Excel', 'Import Excel file')),
+          ),
+          if (workbook != null) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              value: activeSheet,
+              decoration: InputDecoration(
+                labelText: tx('اختر ورقة العمل', 'Select worksheet'), border: const OutlineInputBorder()),
+              items: sheetNames.map((s) =>
+                DropdownMenuItem(value: s, child: Text(s))).toList(),
+              onChanged: (v) { if (v != null) chooseSheet(v); },
+            ),
+            const SizedBox(height: 12),
+            Card(child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(tx('التلميذ الحالي', 'Current student'), style: const TextStyle(color: navy)),
+                Text(student, style: const TextStyle(
+                  fontSize: 22, fontWeight: FontWeight.bold)),
+                OutlinedButton.icon(
+                  onPressed: speakStudentName,
+                  icon: const Icon(Icons.volume_up),
+                  label: Text(tx('نطق اسم التلميذ', 'Speak student name')),
+                ),
+                Row(children: [
+                  Expanded(child: DropdownButtonFormField<int>(
+                    value: nameColumn,
+                    decoration: InputDecoration(labelText: tx('عمود الاسم', 'Name column')),
+                    items: List.generate(headers.length, (i) =>
+                      DropdownMenuItem(value: i, child: Text(
+                        headers[i].isEmpty ? 'عمود ${i + 1}' : headers[i],
+                        overflow: TextOverflow.ellipsis))),
+                    onChanged: (v) => setState(() => nameColumn = v ?? 0),
+                  )),
+                  const SizedBox(width: 10),
+                  Expanded(child: DropdownButtonFormField<int>(
+                    value: targetColumn.clamp(0, (headers.length - 1).clamp(0, 999)),
+                    decoration: InputDecoration(labelText: tx('الخانة المستهدفة', 'Target column')),
+                    items: List.generate(headers.length, (i) =>
+                      DropdownMenuItem(value: i, child: Text(
+                        headers[i].isEmpty ? 'عمود ${i + 1}' : headers[i],
+                        overflow: TextOverflow.ellipsis))),
+                    onChanged: (v) => setState(() => targetColumn = v ?? 0),
+                  )),
+                ]),
+              ]),
+            )),
+            const SizedBox(height: 8),
+            Card(child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(tx('إعدادات التعبئة', 'Entry settings'), style: TextStyle(
+                  fontWeight: FontWeight.bold, color: navy)),
+                SegmentedButton<bool>(
+                  segments: [
+                    ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
+                    ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
+                  ],
+                  selected: {verticalMove},
+                  onSelectionChanged: (v) => setState(() => verticalMove = v.first),
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'ar', label: Text('العربية')),
+                    ButtonSegment(value: 'fr', label: Text('Français')),
+                    ButtonSegment(value: 'en', label: Text('English')),
+                  ],
+                  selected: {language},
+                  onSelectionChanged: (v) => setState(() => language = v.first),
+                ),
+              ]),
+            )),
+            const SizedBox(height: 8),
+            Card(child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(children: [
+                Text(tx('التعبئة الصوتية', 'Voice entry'), style: TextStyle(
+                  fontWeight: FontWeight.bold, color: navy)),
+                const SizedBox(height: 8),
+                Text(recognized.isEmpty ? tx('اضغط على الميكروفون وقل القيمة', 'Tap the microphone and say the value') : recognized,
+                  style: const TextStyle(fontSize: 20)),
+                if (recognized.isNotEmpty)
+                  Text(recognizedIsNumeric
+                    ? 'القيمة: ${normalizeNumber(recognized)}'
+                    : tx('النص كما تم التعرف عليه (يمكن أن يكون كلمات)', 'Recognized text (words are allowed)'),
+                    style: TextStyle(color: recognizedIsNumeric
+                      ? Colors.green : Colors.deepOrange)),
+                Row(children: [
+                  Expanded(child: FilledButton.icon(
+                    onPressed: listening ? stopListening : startListening,
+                    icon: Icon(listening ? Icons.stop : Icons.mic),
+                    label: Text(listening ? tx('إيقاف', 'Stop') : tx('ابدأ الاستماع', 'Start listening')))),
+                  const SizedBox(width: 8),
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: applyRecognized,
+                    icon: const Icon(Icons.check),
+                    label: Text(tx('اعتماد القيمة', 'Save value')))),
+                ]),
+              ]),
+            )),
+            const SizedBox(height: 8),
+            Card(child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(tx('الإدخال اليدوي', 'Manual entry'), style: const TextStyle(
+                  fontWeight: FontWeight.bold, color: navy)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: manualController,
+                  minLines: 1,
+                  maxLines: 3,
+                  decoration: InputDecoration(
+                    border: const OutlineInputBorder(),
+                    hintText: tx('اكتب رقماً أو كلمة أو عبارة هنا', 'Type a number, word, or sentence here'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(width: double.infinity, child: FilledButton.icon(
+                  onPressed: applyManual,
+                  icon: const Icon(Icons.edit),
+                  label: Text(tx('حفظ الإدخال اليدوي', 'Save manual entry')),
+                )),
+              ]),
+            )),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => setState(() {}),
+              icon: const Icon(Icons.table_view),
+              label: Text(tx('عرض جدول Excel', 'Show Excel table')),
+            ),
+            if (rows.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columns: List.generate(rows.first.length, (c) =>
+                    DataColumn(label: Text(headers[c].isEmpty ? 'عمود ${c+1}' : headers[c]))),
+                  rows: List.generate(rows.length > 30 ? 30 : rows.length, (r) =>
+                    DataRow(
+                      selected: r == selectedRow,
+                      onSelectChanged: (_) => setState(() {
+                        selectedRow = r;
+                        selectedCol = 0;
+                      }),
+                      cells: List.generate(rows[r].length, (c) =>
+                        DataCell(
+                          Text(rows[r][c], overflow: TextOverflow.ellipsis),
+                          onTap: () => setState(() {
+                            selectedRow = r;
+                            selectedCol = c;
+                            targetColumn = c;
+                          }),
+                        )),
+                    )),
+                ),
+              ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: exportExcel,
+              icon: const Icon(Icons.download),
+              label: Text(tx('تصدير ملف Excel بعد التعبئة', 'Export completed Excel file')),
+              style: FilledButton.styleFrom(backgroundColor: navy),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Text(status, textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.black54)),
+        ],
+      ),
+    );
+  }
+}
