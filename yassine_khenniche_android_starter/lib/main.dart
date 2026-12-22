@@ -12,6 +12,120 @@ void main() => runApp(const YassineApp());
 const navy = Color(0xFF071B49);
 const gold = Color(0xFFF2C85C);
 
+// Turns a spoken number into digits. Any other text is returned unchanged.
+String _plain(String w) => w
+    .toLowerCase()
+    .replaceAll(RegExp('[\u064B-\u0652\u0640]'), '')
+    .replaceAll(RegExp('[أإآ]'), 'ا')
+    .replaceAll('ة', 'ه')
+    .replaceAll('ى', 'ي')
+    .replaceAll('ئ', 'ي');
+
+final Map<String, int> _numbers = () {
+  const groups = <int, String>{
+    0: 'صفر zero zéro',
+    1: 'واحد واحده احد احدي one un une',
+    2: 'اثنان اثنين اثنتان اثنتين اثنا اثني اتنين زوج two deux',
+    3: 'ثلاثه ثلاث تلاته three trois',
+    4: 'اربعه اربع four quatre',
+    5: 'خمسه خمس five cinq',
+    6: 'سته ست six',
+    7: 'سبعه سبع seven sept',
+    8: 'ثمانيه ثماني ثمان تمنيه eight huit',
+    9: 'تسعه تسع nine neuf',
+    10: 'عشره عشر ten dix',
+    11: 'eleven onze احدعشر',
+    12: 'twelve douze اثناعشر',
+    13: 'thirteen treize',
+    14: 'fourteen quatorze',
+    15: 'fifteen quinze',
+    16: 'sixteen seize',
+    17: 'seventeen',
+    18: 'eighteen',
+    19: 'nineteen',
+    20: 'عشرون عشرين twenty vingt vingts',
+    30: 'ثلاثون ثلاثين thirty trente',
+    40: 'اربعون اربعين forty quarante',
+    50: 'خمسون خمسين fifty cinquante',
+    60: 'ستون ستين sixty soixante',
+    70: 'سبعون سبعين seventy septante',
+    80: 'ثمانون ثمانين eighty',
+    90: 'تسعون تسعين ninety nonante',
+    100: 'ميه مايه hundred cent cents',
+    200: 'ميتان ميتين مايتان مايتين',
+    1000: 'الف thousand mille',
+    2000: 'الفان الفين',
+  };
+  final map = <String, int>{};
+  groups.forEach((value, words) {
+    for (final w in words.split(' ')) {
+      map[_plain(w)] = value;
+    }
+  });
+  const units = ['ثلاث', 'اربع', 'خمس', 'ست', 'سبع', 'ثمان', 'تسع', 'ثماني'];
+  const values = [3, 4, 5, 6, 7, 8, 9, 8];
+  for (var i = 0; i < units.length; i++) {
+    for (final end in ['ميه', 'مايه']) {
+      map['${units[i]}$end'] = values[i] * 100;
+    }
+  }
+  return map;
+}();
+
+int? _wholeNumber(List<String> words) {
+  var total = 0, current = 0, last = 0;
+  var found = false;
+  for (var w in words) {
+    if (w == 'و' || w == 'et' || w == 'and') continue;
+    if (!_numbers.containsKey(w) && w.startsWith('و')) w = w.substring(1);
+    final v = _numbers[w] ?? int.tryParse(w);
+    if (v == null) return null;
+    found = true;
+    if (v == 100 && last >= 2 && last <= 9) {
+      current += last * 99;
+    } else if (v == 20 && last == 4) {
+      current += 76;
+    } else if (v == 1000) {
+      total += (current == 0 ? 1 : current) * 1000;
+      current = 0;
+    } else {
+      current += v;
+    }
+    last = v;
+  }
+  return found ? total + current : null;
+}
+
+String wordsToDigits(String input) {
+  var text = _plain(input.trim()).replaceAll('-', ' ');
+  for (var i = 0; i < 10; i++) {
+    text = text.replaceAll('٠١٢٣٤٥٦٧٨٩'[i], '$i');
+  }
+  var half = false;
+  final halfEnd = RegExp(r'\s+(و\s*نصف|et demie?|and a half)$');
+  if (halfEnd.hasMatch(text)) {
+    half = true;
+    text = text.replaceFirst(halfEnd, '');
+  }
+  final parts = text.split(RegExp(r'\s+(?:فاصل|فاصله|virgule|point|comma)\s+'));
+  if (parts.length > 2) return input;
+  final whole = _wholeNumber(parts[0].split(RegExp(r'\s+')));
+  if (whole == null) return input;
+  if (parts.length == 1) return half ? '$whole.5' : '$whole';
+  if (half) return input;
+  final words = parts[1].split(RegExp(r'\s+'));
+  var zeros = '';
+  while (words.length > 1 && (_numbers[words.first] == 0 || words.first == '0')) {
+    zeros += '0';
+    words.removeAt(0);
+  }
+  if (words.length == 1 && RegExp(r'^\d+$').hasMatch(words.first)) {
+    return '$whole.$zeros${words.first}';
+  }
+  final fraction = _wholeNumber(words);
+  return fraction == null ? input : '$whole.$zeros$fraction';
+}
+
 class YassineApp extends StatelessWidget {
   const YassineApp({super.key});
 
@@ -133,7 +247,7 @@ class _ExcelHomeState extends State<ExcelHome> {
     await speech.listen(
       localeId: language == 'ar' ? 'ar_SA' : language == 'en' ? 'en_US' : 'fr_FR',
       onResult: (result) => setState(() {
-        recognized = result.recognizedWords;
+        recognized = wordsToDigits(result.recognizedWords);
       }),
     );
   }
