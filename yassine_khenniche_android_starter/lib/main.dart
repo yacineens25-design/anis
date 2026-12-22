@@ -126,6 +126,12 @@ String wordsToDigits(String input) {
   return fraction == null ? input : '$whole.$zeros$fraction';
 }
 
+// Shows only the first two words of a long text.
+String shortText(String text) {
+  final words = text.trim().split(RegExp(r'\s+'));
+  return words.length <= 2 ? text : '${words[0]} ${words[1]} ...';
+}
+
 class YassineApp extends StatelessWidget {
   const YassineApp({super.key});
 
@@ -348,6 +354,22 @@ class _ExcelHomeState extends State<ExcelHome> {
     }
   }
 
+  void showFullText(String text) {
+    if (text.trim().isEmpty) return;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        content: SingleChildScrollView(child: Text(text)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tx('إغلاق', 'Close')),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
     speech.stop();
@@ -421,7 +443,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                     decoration: InputDecoration(labelText: tx('عمود الاسم', 'Name column')),
                     items: List.generate(headers.length, (i) =>
                       DropdownMenuItem(value: i, child: Text(
-                        headers[i].isEmpty ? 'عمود ${i + 1}' : headers[i],
+                        headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]),
                         overflow: TextOverflow.ellipsis))),
                     onChanged: (v) => setState(() => nameColumn = v ?? 0),
                   )),
@@ -431,7 +453,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                     decoration: InputDecoration(labelText: tx('الخانة المستهدفة', 'Target column')),
                     items: List.generate(headers.length, (i) =>
                       DropdownMenuItem(value: i, child: Text(
-                        headers[i].isEmpty ? 'عمود ${i + 1}' : headers[i],
+                        headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]),
                         overflow: TextOverflow.ellipsis))),
                     onChanged: (v) => setState(() => targetColumn = v ?? 0),
                   )),
@@ -443,7 +465,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                     DropdownMenuItem<int?>(value: null, child: Text(tx('بدون', 'None'))),
                     ...List.generate(headers.length, (i) =>
                       DropdownMenuItem<int?>(value: i, child: Text(
-                        headers[i].isEmpty ? 'عمود ${i + 1}' : headers[i],
+                        headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]),
                         overflow: TextOverflow.ellipsis))),
                   ],
                   onChanged: (v) => setState(() => nameColumn2 = v),
@@ -541,7 +563,11 @@ class _ExcelHomeState extends State<ExcelHome> {
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
                   columns: List.generate(rows.first.length, (c) =>
-                    DataColumn(label: Text(headers[c].isEmpty ? 'عمود ${c+1}' : headers[c]))),
+                    DataColumn(label: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onDoubleTap: () => showFullText(headers[c]),
+                      child: Text(headers[c].isEmpty ? 'عمود ${c+1}' : shortText(headers[c])),
+                    ))),
                   rows: List.generate(rows.length > 30 ? 30 : rows.length, (r) =>
                     DataRow(
                       selected: r == selectedRow,
@@ -551,7 +577,8 @@ class _ExcelHomeState extends State<ExcelHome> {
                       }),
                       cells: List.generate(rows[r].length, (c) =>
                         DataCell(
-                          Text(rows[r][c], overflow: TextOverflow.ellipsis),
+                          Text(shortText(rows[r][c]), overflow: TextOverflow.ellipsis),
+                          onDoubleTap: () => showFullText(rows[r][c]),
                           onTap: () => setState(() {
                             selectedRow = r;
                             selectedCol = c;
