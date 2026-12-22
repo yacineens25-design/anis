@@ -176,6 +176,8 @@ class _ExcelHomeState extends State<ExcelHome> {
   bool listening = false;
   bool showTable = true;
   int? nameColumn2;
+  int tableFingers = 0;
+  final TransformationController tableZoom = TransformationController();
   String recognized = '';
   String language = 'ar';
   String status = 'استورد ملف Excel للبدء';
@@ -374,6 +376,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   void dispose() {
     speech.stop();
     manualController.dispose();
+    tableZoom.dispose();
     super.dispose();
   }
 
@@ -398,6 +401,7 @@ class _ExcelHomeState extends State<ExcelHome> {
         ],
       ),
       body: ListView(
+        physics: tableFingers > 0 ? const NeverScrollableScrollPhysics() : null,
         padding: const EdgeInsets.all(16),
         children: [
           Container(
@@ -439,37 +443,38 @@ class _ExcelHomeState extends State<ExcelHome> {
                   fontSize: 22, fontWeight: FontWeight.bold)),
                 Row(children: [
                   Expanded(child: DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    style: const TextStyle(fontSize: 12, color: Colors.black87),
                     value: nameColumn,
-                    decoration: InputDecoration(labelText: tx('عمود الاسم', 'Name column')),
+                    decoration: InputDecoration(labelText: tx('الاسم', 'Name')),
                     items: List.generate(headers.length, (i) =>
-                      DropdownMenuItem(value: i, child: Text(
-                        headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]),
-                        overflow: TextOverflow.ellipsis))),
+                      DropdownMenuItem(value: i, child: Text(headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]), overflow: TextOverflow.ellipsis))),
                     onChanged: (v) => setState(() => nameColumn = v ?? 0),
                   )),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 6),
+                  Expanded(child: DropdownButtonFormField<int?>(
+                    isExpanded: true,
+                    style: const TextStyle(fontSize: 12, color: Colors.black87),
+                    value: second,
+                    decoration: InputDecoration(labelText: tx('اللقب', 'Surname')),
+                    items: [
+                      DropdownMenuItem<int?>(value: null, child: Text(tx('بدون', 'None'))),
+                      ...List.generate(headers.length, (i) =>
+                        DropdownMenuItem<int?>(value: i, child: Text(headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]), overflow: TextOverflow.ellipsis))),
+                    ],
+                    onChanged: (v) => setState(() => nameColumn2 = v),
+                  )),
+                  const SizedBox(width: 6),
                   Expanded(child: DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    style: const TextStyle(fontSize: 12, color: Colors.black87),
                     value: targetColumn.clamp(0, (headers.length - 1).clamp(0, 999)),
-                    decoration: InputDecoration(labelText: tx('الخانة المستهدفة', 'Target column')),
+                    decoration: InputDecoration(labelText: tx('تعبئة الخانة:', 'Fill column:')),
                     items: List.generate(headers.length, (i) =>
-                      DropdownMenuItem(value: i, child: Text(
-                        headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]),
-                        overflow: TextOverflow.ellipsis))),
+                      DropdownMenuItem(value: i, child: Text(headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]), overflow: TextOverflow.ellipsis))),
                     onChanged: (v) => setState(() => targetColumn = v ?? 0),
                   )),
                 ]),
-                DropdownButtonFormField<int?>(
-                  value: second,
-                  decoration: InputDecoration(labelText: tx('عمود الاسم الثاني: اللقب (اختياري)', 'Second name column (optional)')),
-                  items: [
-                    DropdownMenuItem<int?>(value: null, child: Text(tx('بدون', 'None'))),
-                    ...List.generate(headers.length, (i) =>
-                      DropdownMenuItem<int?>(value: i, child: Text(
-                        headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]),
-                        overflow: TextOverflow.ellipsis))),
-                  ],
-                  onChanged: (v) => setState(() => nameColumn2 = v),
-                ),
               ]),
             )),
             const SizedBox(height: 8),
@@ -558,10 +563,25 @@ class _ExcelHomeState extends State<ExcelHome> {
                 ? tx('إخفاء جدول Excel', 'Hide Excel table')
                 : tx('إظهار جدول Excel', 'Show Excel table')),
             ),
-            if (showTable && rows.isNotEmpty)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
+            if (showTable && rows.isNotEmpty) ...[
+              TextButton.icon(
+                onPressed: () => tableZoom.value = Matrix4.identity(),
+                icon: const Icon(Icons.zoom_out_map),
+                label: Text(tx('الحجم الأصلي', 'Reset zoom')),
+              ),
+              Listener(
+                onPointerDown: (_) => setState(() => tableFingers++),
+                onPointerUp: (_) => setState(() => tableFingers--),
+                onPointerCancel: (_) => setState(() => tableFingers--),
+                child: SizedBox(
+                  height: 420,
+                  child: InteractiveViewer(
+                    transformationController: tableZoom,
+                    constrained: false,
+                    boundaryMargin: const EdgeInsets.all(double.infinity),
+                    minScale: 0.3,
+                    maxScale: 3,
+                    child: DataTable(
                   columns: List.generate(rows.first.length, (c) =>
                     DataColumn(label: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -587,7 +607,10 @@ class _ExcelHomeState extends State<ExcelHome> {
                         )),
                     )),
                 ),
+                  ),
+                ),
               ),
+            ],
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: exportExcel,
