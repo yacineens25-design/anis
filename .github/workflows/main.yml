@@ -1,74 +1,54 @@
 name: Build APK
-
-on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: yassine_khenniche_android_starter/yassine_khenniche_android
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+
+      - name: Find project folder
+        run: |
+          FILE=$(find . -name pubspec.yaml -not -path '*/.*' | head -n1)
+          if [ -z "$FILE" ]; then echo "pubspec.yaml not found"; exit 1; fi
+          echo "APP_DIR=$(dirname "$FILE")" >> "$GITHUB_ENV"
 
       - name: Generate missing Android files
         run: |
+          cd "$APP_DIR"
           cp android/app/src/main/AndroidManifest.xml /tmp/Manifest.bak
           flutter create --platforms=android --project-name yassine_khenniche .
           cp /tmp/Manifest.bak android/app/src/main/AndroidManifest.xml
-          sed -i 's#</manifest>#    <queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>\n</manifest>#' android/app/src/main/AndroidManifest.xml
 
       - name: Force compileSdk 36 for all plugins
         run: |
-          if [ -f android/build.gradle.kts ]; then
-            cat >> android/build.gradle.kts <<'EOF'
+          cd "$APP_DIR/android"
+          F=build.gradle.kts
+          {
+            echo 'subprojects {'
+            echo '    afterEvaluate {'
+            echo '        extensions.findByName("android")?.withGroovyBuilder { "compileSdkVersion"(36) }'
+            echo '    }'
+            echo '}'
+            cat $F
+          } > /tmp/b && mv /tmp/b $F
 
-          subprojects {
-              if (name != "app") {
-                  afterEvaluate {
-                      val ext = extensions.findByName("android")
-                      if (ext != null) {
-                          ext.javaClass
-                              .getMethod("compileSdkVersion", Int::class.javaPrimitiveType)
-                              .invoke(ext, 36)
-                      }
-                  }
-              }
-          }
-          EOF
-          else
-            cat >> android/build.gradle <<'EOF'
-
-          subprojects {
-              if (project.name != 'app') {
-                  afterEvaluate { p ->
-                      if (p.hasProperty('android')) {
-                          p.android.compileSdkVersion 36
-                      }
-                  }
-              }
-          }
-          EOF
-          fi
-
-      - run: flutter pub get
-
-      - run: flutter build apk --release
+      - name: Build APK
+        run: |
+          cd "$APP_DIR"
+          flutter pub get
+          flutter build apk --release
 
       - uses: actions/upload-artifact@v4
         with:
-          name: app-release
-          path: yassine_khenniche_android_starter/yassine_khenniche_android/build/app/outputs/flutter-apk/app-release.apk
+          name: app-apk
+          path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
