@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' as zip;
 import 'package:excel/excel.dart';
+import 'package:xml/xml.dart' as x;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -150,6 +153,100 @@ String shortText(String text) {
   return words.length <= 2 ? text : '${words[0]} ${words[1]} ...';
 }
 
+// Writes only the changed cells into the original xlsx, so that direction,
+// styles, merged cells, widths and formulas stay as they were.
+List<int> patchXlsx(List<int> original,
+    Map<String, List<List<String>>> before, Map<String, List<List<String>>> after) {
+  final archive = zip.ZipDecoder().decodeBytes(original);
+  x.XmlDocument read(String path) => x.XmlDocument.parse(
+      utf8.decode(archive.findFile(path)!.content as List<int>));
+  void write(String path, x.XmlDocument doc) {
+    final data = utf8.encode(doc.toXmlString());
+    archive.addFile(zip.ArchiveFile(path, data.length, data));
+  }
+  Iterable<x.XmlElement> named(x.XmlNode node, String name) =>
+      node.descendants.whereType<x.XmlElement>().where((e) => e.name.local == name);
+
+  final book = read('xl/workbook.xml');
+  final rels = read('xl/_rels/workbook.xml.rels');
+  for (final name in after.keys) {
+    final old = before[name]!, now = after[name]!;
+    final changes = <List<int>>[];
+    for (var r = 0; r < now.length; r++) {
+      for (var c = 0; c < now[r].length; c++) {
+        final previous = r < old.length && c < old[r].length ? old[r][c] : '';
+        if (now[r][c] != previous) changes.add([r, c]);
+      }
+    }
+    if (changes.isEmpty) continue;
+
+    final sheet = named(book, 'sheet').firstWhere((e) => e.getAttribute('name') == name);
+    final id = sheet.attributes.firstWhere((a) => a.name.local == 'id').value;
+    final target = named(rels, 'Relationship')
+        .firstWhere((e) => e.getAttribute('Id') == id)
+        .getAttribute('Target')!;
+    final path = target.startsWith('/') ? target.substring(1) : 'xl/$target';
+    final doc = read(path);
+    final data = named(doc, 'sheetData').first;
+    x.XmlName tag(String local) => x.XmlName(local, data.name.prefix);
+
+    for (final change in changes) {
+      final r = change[0], c = change[1];
+      var letters = '';
+      for (var n = c + 1; n > 0; n = (n - 1) ~/ 26) {
+        letters = String.fromCharCode(65 + (n - 1) % 26) + letters;
+      }
+      final ref = '$letters${r + 1}';
+
+      var row = data.childElements
+          .where((e) => e.getAttribute('r') == '${r + 1}').firstOrNull;
+      if (row == null) {
+        row = x.XmlElement(tag('row'), [x.XmlAttribute(x.XmlName('r'), '${r + 1}')]);
+        final next = data.childElements
+            .where((e) => int.parse(e.getAttribute('r')!) > r + 1).firstOrNull;
+        data.children.insert(
+            next == null ? data.children.length : data.children.indexOf(next), row);
+      }
+
+      var cellNode = row.childElements
+          .where((e) => e.getAttribute('r') == ref).firstOrNull;
+      if (cellNode == null) {
+        cellNode = x.XmlElement(tag('c'), [x.XmlAttribute(x.XmlName('r'), ref)]);
+        int column(x.XmlElement e) => e.getAttribute('r')!
+            .replaceAll(RegExp(r'\d'), '')
+            .codeUnits.fold(0, (n, u) => n * 26 + u - 64);
+        final next = row.childElements.where((e) => column(e) > c + 1).firstOrNull;
+        row.children.insert(
+            next == null ? row.children.length : row.children.indexOf(next), cellNode);
+      }
+
+      // The style attribute "s" is kept.
+      cellNode.children.clear();
+      cellNode.removeAttribute('t');
+      final value = now[r][c];
+      if (value.isEmpty) continue;
+      if (value.length <= 15 && RegExp(r'^-?(0|[1-9]\d*)(\.\d+)?$').hasMatch(value)) {
+        cellNode.children.add(x.XmlElement(tag('v'), [], [x.XmlText(value)]));
+      } else {
+        cellNode.setAttribute('t', 'inlineStr');
+        cellNode.children.add(x.XmlElement(tag('is'), [], [
+          x.XmlElement(tag('t'),
+              [x.XmlAttribute(x.XmlName('space', 'xml'), 'preserve')],
+              [x.XmlText(value)]),
+        ]));
+      }
+    }
+    write(path, doc);
+  }
+  // Ask Excel to recalculate formulas when the file is opened.
+  final calc = named(book, 'calcPr').firstOrNull;
+  if (calc != null) {
+    calc.setAttribute('fullCalcOnLoad', '1');
+    write('xl/workbook.xml', book);
+  }
+  return zip.ZipEncoder().encode(archive)!;
+}
+
 class YassineApp extends StatelessWidget {
   const YassineApp({super.key});
 
@@ -193,6 +290,9 @@ class _ExcelHomeState extends State<ExcelHome> {
   final stt.SpeechToText speech = stt.SpeechToText();
 
   Excel? workbook;
+  List<int>? originalBytes;
+  final Map<String, List<List<String>>> sheetRows = {};
+  final Map<String, List<List<String>>> originalRows = {};
   String? fileName;
   String? activeSheet;
   List<String> sheetNames = [];
@@ -240,6 +340,9 @@ class _ExcelHomeState extends State<ExcelHome> {
       if (names.isEmpty) throw Exception('لا توجد أوراق عمل في الملف');
       setState(() {
         workbook = book;
+        originalBytes = bytes;
+        sheetRows.clear();
+        originalRows.clear();
         fileName = result.files.single.name;
         sheetNames = names;
         activeSheet = names.first;
@@ -254,12 +357,19 @@ class _ExcelHomeState extends State<ExcelHome> {
   void _loadSheet(String name) {
     final table = workbook?.tables[name];
     if (table == null) return;
-    rows = table.rows.map((row) =>
-      row.map((v) => v?.value?.toString() ?? '').toList()
-    ).toList();
-    final width = rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
-    for (final row in rows) {
-      while (row.length < width) { row.add(''); }
+    final saved = sheetRows[name];
+    if (saved != null) {
+      rows = saved;
+    } else {
+      rows = table.rows.map((row) =>
+        row.map((v) => v?.value?.toString() ?? '').toList()
+      ).toList();
+      final width = rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
+      for (final row in rows) {
+        while (row.length < width) { row.add(''); }
+      }
+      sheetRows[name] = rows;
+      originalRows[name] = rows.map((row) => List<String>.from(row)).toList();
     }
     selectedRow = rows.length > 1 ? 1 : 0;
     startRow = selectedRow;
@@ -474,17 +584,7 @@ class _ExcelHomeState extends State<ExcelHome> {
       return;
     }
     try {
-      final table = workbook!.tables[activeSheet!]!;
-      for (var r = 0; r < rows.length; r++) {
-        for (var c = 0; c < rows[r].length; c++) {
-          final value = rows[r][c];
-          final number = double.tryParse(value);
-          table.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r))
-            .value = number == null ? TextCellValue(value) : DoubleCellValue(number);
-        }
-      }
-      final encoded = workbook!.encode();
-      if (encoded == null) throw Exception('فشل إنشاء ملف Excel');
+      final encoded = patchXlsx(originalBytes!, originalRows, sheetRows);
       final dir = await Directory.systemTemp.createTemp('yassine_excel_');
       final path = '${dir.path}/filled_${fileName ?? "workbook.xlsx"}';
       await File(path).writeAsBytes(encoded);
@@ -493,6 +593,18 @@ class _ExcelHomeState extends State<ExcelHome> {
     } catch (e) {
       _message('تعذر تصدير الملف: $e');
     }
+  }
+
+  void setStartCell(int r, int c) {
+    tapTimer?.cancel();
+    tapCount = 0;
+    setState(() {
+      selectedRow = r;
+      startRow = r;
+      selectedCol = c;
+      targetColumn = c;
+    });
+    _message(tx('تم تحديد خانة بداية التعبئة', 'Start cell selected'));
   }
 
   // 1 tap selects, 2 taps show the full text, 3 taps edit the cell.
@@ -781,6 +893,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                         DataCell(
                           Text(shortText(rows[r][c]), overflow: TextOverflow.ellipsis),
                           onTap: () => handleCellTap(r, c),
+                          onLongPress: () => setStartCell(r, c),
                         )),
                     )),
                 )),
