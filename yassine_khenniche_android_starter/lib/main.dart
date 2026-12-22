@@ -342,7 +342,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                 Text(tx('إعدادات التعبئة', 'Entry settings'), style: TextStyle(
                   fontWeight: FontWeight.bold, color: navy)),
                 SegmentedButton<bool>(
-                  segments: const [
+                  segments: [
                     ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
                     ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
                   ],
