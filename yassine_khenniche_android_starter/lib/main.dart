@@ -260,9 +260,25 @@ class _ExcelHomeState extends State<ExcelHome> {
     }
     setState(() { recognized = ''; listening = true; });
     await speech.listen(
-      localeId: language == 'ar' ? 'ar_SA' : language == 'en' ? 'en_US' : 'fr_FR',
+      localeId: language == 'ar' ? 'ar_DZ' : language == 'en' ? 'en_US' : 'fr_FR',
+      pauseFor: const Duration(seconds: 2),
+      listenOptions: stt.SpeechListenOptions(
+        partialResults: true,
+        listenMode: stt.ListenMode.confirmation,
+      ),
       onResult: (result) => setState(() {
-        recognized = wordsToDigits(result.recognizedWords);
+        // Prefer the first guess that reads as a number.
+        var best = wordsToDigits(result.recognizedWords);
+        if (double.tryParse(best) == null) {
+          for (final guess in result.alternates) {
+            final value = wordsToDigits(guess.recognizedWords);
+            if (double.tryParse(value) != null) {
+              best = value;
+              break;
+            }
+          }
+        }
+        recognized = best;
       }),
     );
   }
@@ -324,7 +340,9 @@ class _ExcelHomeState extends State<ExcelHome> {
   void _moveNext() {
     if (verticalMove) {
       var lastRow = rows.length - 1;
-      while (lastRow > 0 && cell(lastRow, nameColumn).trim().isEmpty) {
+      while (lastRow > 0 &&
+          (cell(lastRow, nameColumn).trim().isEmpty ||
+              (nameColumn2 != null && cell(lastRow, nameColumn2!).trim().isEmpty))) {
         lastRow--;
       }
       if (selectedRow < lastRow) {
@@ -566,15 +584,21 @@ class _ExcelHomeState extends State<ExcelHome> {
                 Text(tx('الإدخال اليدوي', 'Manual entry'), style: const TextStyle(
                   fontWeight: FontWeight.bold, color: navy)),
                 const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'ar', label: Text('العربية')),
-                    ButtonSegment(value: 'fr', label: Text('Français')),
-                    ButtonSegment(value: 'en', label: Text('English')),
-                  ],
-                  selected: {language},
-                  onSelectionChanged: (v) => setState(() => language = v.first),
+                TextField(
+                  controller: manualController,
+                  minLines: 1,
+                  maxLines: 3,
+                  decoration: InputDecoration(
+                    border: const OutlineInputBorder(),
+                    hintText: tx('اكتب رقماً أو كلمة أو عبارة هنا', 'Type a number, word, or sentence here'),
+                  ),
                 ),
+                const SizedBox(height: 8),
+                SizedBox(width: double.infinity, child: FilledButton.icon(
+                  onPressed: applyManual,
+                  icon: const Icon(Icons.edit),
+                  label: Text(tx('حفظ الإدخال اليدوي', 'Save manual entry')),
+                )),
               ]),
             )),
             const SizedBox(height: 8),
@@ -620,21 +644,15 @@ class _ExcelHomeState extends State<ExcelHome> {
                   onSelectionChanged: (v) => setState(() => verticalMove = v.first),
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: manualController,
-                  minLines: 1,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    hintText: tx('اكتب رقماً أو كلمة أو عبارة هنا', 'Type a number, word, or sentence here'),
-                  ),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'ar', label: Text('العربية')),
+                    ButtonSegment(value: 'fr', label: Text('Français')),
+                    ButtonSegment(value: 'en', label: Text('English')),
+                  ],
+                  selected: {language},
+                  onSelectionChanged: (v) => setState(() => language = v.first),
                 ),
-                const SizedBox(height: 8),
-                SizedBox(width: double.infinity, child: FilledButton.icon(
-                  onPressed: applyManual,
-                  icon: const Icon(Icons.edit),
-                  label: Text(tx('حفظ الإدخال اليدوي', 'Save manual entry')),
-                )),
               ]),
             )),
             const SizedBox(height: 8),
