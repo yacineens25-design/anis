@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
@@ -43,7 +42,6 @@ class ExcelHome extends StatefulWidget {
 
 class _ExcelHomeState extends State<ExcelHome> {
   final stt.SpeechToText speech = stt.SpeechToText();
-  final FlutterTts tts = FlutterTts();
 
   Excel? workbook;
   String? fileName;
@@ -56,6 +54,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   int targetColumn = 1;
   bool verticalMove = true;
   bool listening = false;
+  bool showTable = true;
   String recognized = '';
   String language = 'ar';
   String status = 'استورد ملف Excel للبدء';
@@ -116,17 +115,6 @@ class _ExcelHomeState extends State<ExcelHome> {
       _loadSheet(name);
       status = 'الورقة الحالية: $name';
     });
-  }
-
-  Future<void> speakStudentName() async {
-    if (rows.isEmpty || selectedRow >= rows.length) return;
-    final name = cell(selectedRow, nameColumn);
-    if (name.trim().isEmpty) {
-      _message('لا يوجد اسم في عمود الأسماء لهذا الصف');
-      return;
-    }
-    await tts.setLanguage(language == 'ar' ? 'ar-SA' : language == 'en' ? 'en-US' : 'fr-FR');
-    await tts.speak(name);
   }
 
   Future<void> startListening() async {
@@ -248,7 +236,6 @@ class _ExcelHomeState extends State<ExcelHome> {
   @override
   void dispose() {
     speech.stop();
-    tts.stop();
     manualController.dispose();
     super.dispose();
   }
@@ -307,11 +294,6 @@ class _ExcelHomeState extends State<ExcelHome> {
                 Text(tx('التلميذ الحالي', 'Current student'), style: const TextStyle(color: navy)),
                 Text(student, style: const TextStyle(
                   fontSize: 22, fontWeight: FontWeight.bold)),
-                OutlinedButton.icon(
-                  onPressed: speakStudentName,
-                  icon: const Icon(Icons.volume_up),
-                  label: Text(tx('نطق اسم التلميذ', 'Speak student name')),
-                ),
                 Row(children: [
                   Expanded(child: DropdownButtonFormField<int>(
                     value: nameColumn,
@@ -415,11 +397,13 @@ class _ExcelHomeState extends State<ExcelHome> {
             )),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: () => setState(() {}),
-              icon: const Icon(Icons.table_view),
-              label: Text(tx('عرض جدول Excel', 'Show Excel table')),
+              onPressed: () => setState(() => showTable = !showTable),
+              icon: Icon(showTable ? Icons.visibility_off : Icons.visibility),
+              label: Text(showTable
+                ? tx('إخفاء جدول Excel', 'Hide Excel table')
+                : tx('إظهار جدول Excel', 'Show Excel table')),
             ),
-            if (rows.isNotEmpty)
+            if (showTable && rows.isNotEmpty)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
