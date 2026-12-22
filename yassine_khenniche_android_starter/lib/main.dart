@@ -5,10 +5,27 @@ import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
-void main() => runApp(const YassineApp());
+final ValueNotifier<bool> darkMode = ValueNotifier<bool>(false);
+
+Future<File> _darkFile() async =>
+    File('${(await getApplicationDocumentsDirectory()).path}/dark_mode.txt');
+
+Future<void> setDarkMode(bool value) async {
+  darkMode.value = value;
+  await (await _darkFile()).writeAsString('$value');
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    darkMode.value = await (await _darkFile()).readAsString() == 'true';
+  } catch (_) {}
+  runApp(const YassineApp());
+}
 
 const navy = Color(0xFF071B49);
 const gold = Color(0xFFF2C85C);
@@ -138,7 +155,18 @@ class YassineApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ValueListenableBuilder<bool>(
+      valueListenable: darkMode,
+      builder: (context, dark, _) => MaterialApp(
+      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: navy, brightness: Brightness.dark),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: navy, foregroundColor: Colors.white,
+          centerTitle: true,
+        ),
+      ),
       debugShowCheckedModeBanner: false,
       title: 'YASSINE KHENNICHE',
       theme: ThemeData(
@@ -151,7 +179,7 @@ class YassineApp extends StatelessWidget {
         ),
       ),
       home: const ExcelHome(),
-    );
+    ));
   }
 }
 
@@ -182,6 +210,8 @@ class _ExcelHomeState extends State<ExcelHome> {
   bool showTable = true;
   int? nameColumn2;
   int tableFingers = 0;
+  final GlobalKey tableKey = GlobalKey();
+  final GlobalKey viewKey = GlobalKey();
   final TransformationController tableZoom = TransformationController();
   String recognized = '';
   String language = 'ar';
@@ -235,6 +265,39 @@ class _ExcelHomeState extends State<ExcelHome> {
     startRow = selectedRow;
     selectedCol = rows.isNotEmpty && rows.first.length > 1 ? 1 : 0;
     targetColumn = selectedCol;
+    showTableStart();
+  }
+
+  // Scrolls so the first column (on the right) is visible.
+  void showTableStart() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final table = tableKey.currentContext?.size;
+      final view = viewKey.currentContext?.size;
+      if (table == null || view == null) return;
+      final dx = table.width > view.width ? view.width - table.width : 0.0;
+      tableZoom.value = Matrix4.identity()..translate(dx);
+    });
+  }
+
+  Color get accent => darkMode.value ? gold : navy;
+
+  void openSettings() {
+    Navigator.push(context, MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: Text(tx('الإعدادات', 'Settings'))),
+        body: ValueListenableBuilder<bool>(
+          valueListenable: darkMode,
+          builder: (context, dark, _) => ListView(children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.dark_mode),
+              title: Text(tx('الوضع المظلم', 'Dark mode')),
+              value: dark,
+              onChanged: setDarkMode,
+            ),
+          ]),
+        ),
+      ),
+    ));
   }
 
   Future<void> chooseSheet(String name) async {
@@ -492,6 +555,11 @@ class _ExcelHomeState extends State<ExcelHome> {
         : '—';
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.settings),
+          tooltip: tx('الإعدادات', 'Settings'),
+          onPressed: openSettings,
+        ),
         title: Column(children: [
           Text(tx('ياسين خنيش', 'Yassine Khenniche'), style: const TextStyle(fontWeight: FontWeight.bold)),
           const Text('YASSINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
@@ -538,13 +606,13 @@ class _ExcelHomeState extends State<ExcelHome> {
             Card(child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(tx('التلميذ الحالي', 'Current student'), style: const TextStyle(color: navy)),
+                Text(tx('التلميذ الحالي', 'Current student'), style: TextStyle(color: accent)),
                 Text(student, style: const TextStyle(
                   fontSize: 22, fontWeight: FontWeight.bold)),
                 Row(children: [
                   Expanded(child: DropdownButtonFormField<int>(
                     isExpanded: true,
-                    style: const TextStyle(fontSize: 12, color: Colors.black87),
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface),
                     value: nameColumn,
                     decoration: InputDecoration(labelText: tx('الاسم', 'Name')),
                     items: List.generate(headers.length, (i) =>
@@ -554,7 +622,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                   const SizedBox(width: 6),
                   Expanded(child: DropdownButtonFormField<int?>(
                     isExpanded: true,
-                    style: const TextStyle(fontSize: 12, color: Colors.black87),
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface),
                     value: second,
                     decoration: InputDecoration(labelText: tx('اللقب', 'Surname')),
                     items: [
@@ -567,7 +635,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                   const SizedBox(width: 6),
                   Expanded(child: DropdownButtonFormField<int>(
                     isExpanded: true,
-                    style: const TextStyle(fontSize: 12, color: Colors.black87),
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface),
                     value: targetColumn.clamp(0, (headers.length - 1).clamp(0, 999)),
                     decoration: InputDecoration(labelText: tx('تعبئة الخانة:', 'Fill column:')),
                     items: List.generate(headers.length, (i) =>
@@ -581,8 +649,8 @@ class _ExcelHomeState extends State<ExcelHome> {
             Card(child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(tx('الإدخال اليدوي', 'Manual entry'), style: const TextStyle(
-                  fontWeight: FontWeight.bold, color: navy)),
+                Text(tx('الإدخال اليدوي', 'Manual entry'), style: TextStyle(
+                  fontWeight: FontWeight.bold, color: accent)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: manualController,
@@ -606,7 +674,7 @@ class _ExcelHomeState extends State<ExcelHome> {
               padding: const EdgeInsets.all(14),
               child: Column(children: [
                 Text(tx('التعبئة الصوتية', 'Voice entry'), style: TextStyle(
-                  fontWeight: FontWeight.bold, color: navy)),
+                  fontWeight: FontWeight.bold, color: accent)),
                 const SizedBox(height: 8),
                 Text(recognized.isEmpty ? tx('اضغط على الميكروفون وقل القيمة', 'Tap the microphone and say the value') : recognized,
                   style: const TextStyle(fontSize: 20)),
@@ -634,7 +702,7 @@ class _ExcelHomeState extends State<ExcelHome> {
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(tx('إعدادات التعبئة', 'Entry settings'), style: TextStyle(
-                  fontWeight: FontWeight.bold, color: navy)),
+                  fontWeight: FontWeight.bold, color: accent)),
                 SegmentedButton<bool>(
                   segments: [
                     ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
@@ -657,7 +725,10 @@ class _ExcelHomeState extends State<ExcelHome> {
             )),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: () => setState(() => showTable = !showTable),
+              onPressed: () {
+                setState(() => showTable = !showTable);
+                showTableStart();
+              },
               icon: Icon(showTable ? Icons.visibility_off : Icons.visibility),
               label: Text(showTable
                 ? tx('إخفاء جدول Excel', 'Hide Excel table')
@@ -665,7 +736,7 @@ class _ExcelHomeState extends State<ExcelHome> {
             ),
             if (showTable && rows.isNotEmpty) ...[
               TextButton.icon(
-                onPressed: () => tableZoom.value = Matrix4.identity(),
+                onPressed: showTableStart,
                 icon: const Icon(Icons.zoom_out_map),
                 label: Text(tx('الحجم الأصلي', 'Reset zoom')),
               ),
@@ -676,12 +747,14 @@ class _ExcelHomeState extends State<ExcelHome> {
                 child: SizedBox(
                   height: 420,
                   child: InteractiveViewer(
+                    key: viewKey,
                     transformationController: tableZoom,
                     constrained: false,
                     boundaryMargin: const EdgeInsets.all(double.infinity),
                     minScale: 0.3,
                     maxScale: 3,
-                    child: DataTable(
+                    child: Directionality(textDirection: TextDirection.rtl, child: DataTable(
+                  key: tableKey,
                   columns: List.generate(rows.first.length, (c) =>
                     DataColumn(label: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -702,7 +775,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                           onTap: () => handleCellTap(r, c),
                         )),
                     )),
-                ),
+                )),
                   ),
                 ),
               ),
@@ -717,7 +790,7 @@ class _ExcelHomeState extends State<ExcelHome> {
           ],
           const SizedBox(height: 12),
           Text(status, textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.black54)),
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ],
       ),
     );
