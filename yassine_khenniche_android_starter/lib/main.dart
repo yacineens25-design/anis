@@ -169,6 +169,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   bool verticalMove = true;
   bool listening = false;
   bool showTable = true;
+  int? nameColumn2;
   String recognized = '';
   String language = 'ar';
   String status = 'استورد ملف Excel للبدء';
@@ -356,8 +357,14 @@ class _ExcelHomeState extends State<ExcelHome> {
 
   @override
   Widget build(BuildContext context) {
+    final second = nameColumn2 != null && nameColumn2! < headers.length
+        ? nameColumn2 : null;
     final student = rows.isNotEmpty && selectedRow < rows.length
-        ? cell(selectedRow, nameColumn) : '—';
+        ? [
+            cell(selectedRow, nameColumn),
+            if (second != null && second != nameColumn) cell(selectedRow, second),
+          ].where((part) => part.trim().isNotEmpty).join(' ')
+        : '—';
     return Scaffold(
       appBar: AppBar(
         title: Column(children: [
@@ -429,6 +436,18 @@ class _ExcelHomeState extends State<ExcelHome> {
                     onChanged: (v) => setState(() => targetColumn = v ?? 0),
                   )),
                 ]),
+                DropdownButtonFormField<int?>(
+                  value: second,
+                  decoration: InputDecoration(labelText: tx('عمود الاسم الثاني: اللقب (اختياري)', 'Second name column (optional)')),
+                  items: [
+                    DropdownMenuItem<int?>(value: null, child: Text(tx('بدون', 'None'))),
+                    ...List.generate(headers.length, (i) =>
+                      DropdownMenuItem<int?>(value: i, child: Text(
+                        headers[i].isEmpty ? 'عمود ${i + 1}' : headers[i],
+                        overflow: TextOverflow.ellipsis))),
+                  ],
+                  onChanged: (v) => setState(() => nameColumn2 = v),
+                ),
               ]),
             )),
             const SizedBox(height: 8),
