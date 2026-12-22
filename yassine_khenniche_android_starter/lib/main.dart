@@ -287,14 +287,48 @@ class _ExcelHomeState extends State<ExcelHome> {
         appBar: AppBar(title: Text(tx('الإعدادات', 'Settings'))),
         body: ValueListenableBuilder<bool>(
           valueListenable: darkMode,
-          builder: (context, dark, _) => ListView(children: [
-            SwitchListTile(
-              secondary: const Icon(Icons.dark_mode),
-              title: Text(tx('الوضع المظلم', 'Dark mode')),
-              value: dark,
-              onChanged: setDarkMode,
+          builder: (context, dark, _) => StatefulBuilder(
+            builder: (context, refresh) => ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.dark_mode),
+                  title: Text(tx('الوضع المظلم', 'Dark mode')),
+                  value: dark,
+                  onChanged: setDarkMode,
+                ),
+                const Divider(),
+                Text(tx('إعدادات التعبئة', 'Entry settings')),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  segments: [
+                    ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
+                    ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
+                  ],
+                  selected: {verticalMove},
+                  onSelectionChanged: (v) {
+                    setState(() => verticalMove = v.first);
+                    refresh(() {});
+                  },
+                ),
+                const Divider(height: 32),
+                Text(tx('اللغة', 'Language')),
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'ar', label: Text('العربية')),
+                    ButtonSegment(value: 'fr', label: Text('Français')),
+                    ButtonSegment(value: 'en', label: Text('English')),
+                  ],
+                  selected: {language},
+                  onSelectionChanged: (v) {
+                    setState(() => language = v.first);
+                    refresh(() {});
+                  },
+                ),
+              ],
             ),
-          ]),
+          ),
         ),
       ),
     ));
@@ -637,7 +671,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                     isExpanded: true,
                     style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface),
                     value: targetColumn.clamp(0, (headers.length - 1).clamp(0, 999)),
-                    decoration: InputDecoration(labelText: tx('تعبئة الخانة:', 'Fill column:')),
+                    decoration: InputDecoration(labelText: tx('خانة بداية التعبئة', 'Start column'), labelStyle: const TextStyle(fontSize: 13)),
                     items: List.generate(headers.length, (i) =>
                       DropdownMenuItem(value: i, child: Text(headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]), overflow: TextOverflow.ellipsis))),
                     onChanged: (v) => setState(() => targetColumn = v ?? 0),
@@ -695,32 +729,6 @@ class _ExcelHomeState extends State<ExcelHome> {
                     icon: const Icon(Icons.check),
                     label: Text(tx('اعتماد القيمة', 'Save value')))),
                 ]),
-              ]),
-            )),
-            const SizedBox(height: 8),
-            Card(child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(tx('إعدادات التعبئة', 'Entry settings'), style: TextStyle(
-                  fontWeight: FontWeight.bold, color: accent)),
-                SegmentedButton<bool>(
-                  segments: [
-                    ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
-                    ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
-                  ],
-                  selected: {verticalMove},
-                  onSelectionChanged: (v) => setState(() => verticalMove = v.first),
-                ),
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'ar', label: Text('العربية')),
-                    ButtonSegment(value: 'fr', label: Text('Français')),
-                    ButtonSegment(value: 'en', label: Text('English')),
-                  ],
-                  selected: {language},
-                  onSelectionChanged: (v) => setState(() => language = v.first),
-                ),
               ]),
             )),
             const SizedBox(height: 8),
