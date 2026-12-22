@@ -265,7 +265,7 @@ class YassineApp extends StatelessWidget {
         ),
       ),
       debugShowCheckedModeBanner: false,
-      title: 'YASSINE KHENNICHE',
+      title: 'YACINE KHENNICHE',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: navy),
@@ -595,6 +595,40 @@ class _ExcelHomeState extends State<ExcelHome> {
     }
   }
 
+  Future<void> showCellMenu(int r, int c) async {
+    tapTimer?.cancel();
+    tapCount = 0;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        Widget option(String value, IconData icon, String label) =>
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, value),
+              child: Row(children: [
+                Icon(icon), const SizedBox(width: 12), Text(label),
+              ]),
+            );
+        return SimpleDialog(children: [
+          option('start', Icons.play_arrow, tx('خانة بداية التعبئة', 'Start cell')),
+          option('surname', Icons.badge, tx('اللقب', 'Surname')),
+          option('name', Icons.person, tx('الاسم', 'Name')),
+        ]);
+      },
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'start') {
+      setStartCell(r, c);
+    } else {
+      setState(() {
+        if (choice == 'name') {
+          nameColumn = c;
+        } else {
+          nameColumn2 = c;
+        }
+      });
+    }
+  }
+
   void setStartCell(int r, int c) {
     tapTimer?.cancel();
     tapCount = 0;
@@ -707,8 +741,8 @@ class _ExcelHomeState extends State<ExcelHome> {
           onPressed: openSettings,
         ),
         title: Column(children: [
-          Text(tx('ياسين خنيش', 'Yassine Khenniche'), style: const TextStyle(fontWeight: FontWeight.bold)),
-          const Text('YASSINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
+          Text(tx('ياسين خنيش', 'Yacine Khenniche'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          const Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
         ]),
         actions: [
           IconButton(onPressed: importExcel, icon: const Icon(Icons.file_open)),
@@ -725,10 +759,11 @@ class _ExcelHomeState extends State<ExcelHome> {
             child: Column(children: [
               const Icon(Icons.school, color: gold, size: 38),
               const SizedBox(height: 8),
-              Text(tx('مساعد التعبئة الصوتية لملفات Excel', 'Voice-assisted Excel Entry'),
+              Text(tx('التعبئة الصوتية لملفات Excel', 'Voice-assisted Excel Entry'),
+                textDirection: language == 'en' ? TextDirection.ltr : TextDirection.rtl,
                 style: const TextStyle(color: Colors.white, fontSize: 17,
                   fontWeight: FontWeight.bold)),
-              Text(tx('المدرسة العليا للأساتذة', 'Higher School for Teachers'),
+              Text(tx('المدرسة العليا للأساتذة قسنطينة', 'Higher School for Teachers, Constantine'),
                 style: const TextStyle(color: gold, fontSize: 12)),
             ]),
           ),
@@ -893,7 +928,7 @@ class _ExcelHomeState extends State<ExcelHome> {
                         DataCell(
                           Text(shortText(rows[r][c]), overflow: TextOverflow.ellipsis),
                           onTap: () => handleCellTap(r, c),
-                          onLongPress: () => setStartCell(r, c),
+                          onLongPress: () => showCellMenu(r, c),
                         )),
                     )),
                 )),
