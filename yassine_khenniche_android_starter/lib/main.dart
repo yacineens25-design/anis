@@ -8,18 +8,9 @@ import 'package:excel/excel.dart' hide Border, BorderStyle;
 import 'package:xml/xml.dart' as x;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
-
-Map<String, dynamic> mail = {'email': '', 'auto': false, 'sent': ''};
-
-Future<File> _mailFile() async =>
-    File('${(await getApplicationDocumentsDirectory()).path}/mail.json');
-
-Future<void> saveMail() async =>
-    (await _mailFile()).writeAsString(jsonEncode(mail), flush: true);
 
 String appPin = ''; // empty: no code
 
@@ -137,10 +128,6 @@ Future<void> main() async {
   } catch (_) {}
   try {
     appPin = await (await _pinFile()).readAsString();
-  } catch (_) {}
-  try {
-    mail = jsonDecode(await (await _mailFile()).readAsString())
-        as Map<String, dynamic>;
   } catch (_) {}
   runApp(const YassineApp());
 }
@@ -503,43 +490,6 @@ void openSettings(BuildContext context) {
                   onChanged: setDarkMode,
                 ),
                 ListTile(
-                  leading: const Icon(Icons.email),
-                  title: const Text('البريد الإلكتروني للتقارير (اختياري)',
-                      textDirection: TextDirection.rtl),
-                  subtitle: Text('${mail['email']}'),
-                  onTap: () async {
-                    var value = '${mail['email']}';
-                    final result = await showDialog<String>(
-                      context: context,
-                      builder: (d) => AlertDialog(
-                        content: TextFormField(
-                          initialValue: value,
-                          keyboardType: TextInputType.emailAddress,
-                          onChanged: (v) => value = v,
-                        ),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
-                          FilledButton(onPressed: () => Navigator.pop(d, value.trim()), child: const Text('حفظ')),
-                        ],
-                      ),
-                    );
-                    if (result == null) return;
-                    mail['email'] = result;
-                    await saveMail();
-                    refresh(() {});
-                  },
-                ),
-                SwitchListTile(
-                  title: const Text('اقتراح الإرسال تلقائيا آخر الشهر',
-                      textDirection: TextDirection.rtl),
-                  value: mail['auto'] == true,
-                  onChanged: (v) {
-                    mail['auto'] = v;
-                    saveMail();
-                    refresh(() {});
-                  },
-                ),
-                ListTile(
                   leading: const Icon(Icons.lock),
                   title: const Text('تعيين أو تغيير رمز القفل (اختياري)',
                       textDirection: TextDirection.rtl),
@@ -611,6 +561,50 @@ void openSettings(BuildContext context) {
       ),
     ));
   }
+
+// Arithmetic Hijri calendar: may differ by a day or two from moon sighting.
+class DateFooter extends StatelessWidget {
+  const DateFooter({super.key});
+
+  String text(DateTime now) {
+    const days = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+    const hijri = ['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى',
+      'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'];
+    const months = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية',
+      'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+    final julian = DateTime.utc(now.year, now.month, now.day)
+            .difference(DateTime.utc(1970, 1, 1)).inDays + 2440588;
+    var l = julian - 1948440 + 10632;
+    final n = (l - 1) ~/ 10631;
+    l = l - 10631 * n + 354;
+    final j = ((10985 - l) ~/ 5316) * ((50 * l) ~/ 17719) +
+        (l ~/ 5670) * ((43 * l) ~/ 15238);
+    l = l - ((30 - j) ~/ 15) * ((17719 * j) ~/ 50) -
+        (j ~/ 16) * ((15238 * j) ~/ 43) + 29;
+    final month = (24 * l) ~/ 709;
+    final day = l - (709 * month) ~/ 24;
+    final year = 30 * n + j - 30;
+    return '${days[now.weekday - 1]} $day ${hijri[month - 1]} $year\n'
+        'الموافق ل ${now.day} ${months[now.month - 1]} ${now.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Checks the phone's clock again every minute.
+    return StreamBuilder<int>(
+      stream: Stream<int>.periodic(const Duration(minutes: 1), (i) => i),
+      builder: (context, _) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Text(text(DateTime.now()),
+              textAlign: TextAlign.center,
+              textDirection: TextDirection.rtl,
+              style: const TextStyle(fontSize: 11)),
+        ),
+      ),
+    );
+  }
+}
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -1516,9 +1510,7 @@ class _AttendancePageState extends State<AttendancePage> {
   @override
   void initState() {
     super.initState();
-    load().then((_) {
-      if (mounted) remindReport();
-    });
+    load();
   }
 
   @override
@@ -1565,34 +1557,6 @@ class _AttendancePageState extends State<AttendancePage> {
         }
       });
     } catch (_) {}
-  }
-
-  // On the last day of the month, or in the first week of the next one.
-  Future<void> remindReport() async {
-    if (mail['auto'] != true || '${mail['email']}'.isEmpty || classes.isEmpty) {
-      return;
-    }
-    final now = DateTime.now();
-    final last = now.day == DateTime(now.year, now.month + 1, 0).day;
-    if (!last && now.day > 7) return;
-    final month = format(last ? now : DateTime(now.year, now.month, 0))
-        .substring(0, 7);
-    final key = '$month/${classes[current]['name']}';
-    if ('${mail['sent']}'.split(';').contains(key)) return;
-    final send = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        content: Text('إرسال تقرير شهر $month إلى ${mail['email']}؟'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('لاحقا')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('إرسال')),
-        ],
-      ),
-    );
-    if (send != true || !mounted) return;
-    await exportList(month: month);
-    mail['sent'] = '${mail['sent']};$key';
-    await saveMail();
   }
 
   Future<void> save() async {
@@ -1852,10 +1816,9 @@ class _AttendancePageState extends State<AttendancePage> {
     );
   }
 
-  Future<void> exportList({String? month}) async {
+  Future<void> exportList() async {
     final dates = absences.values
         .expand((d) => d.map((e) => e.split('|').first))
-        .where((d) => month == null || d.startsWith(month))
         .toSet()
         .toList()
       ..sort();
@@ -1871,9 +1834,7 @@ class _AttendancePageState extends State<AttendancePage> {
       TextCellValue('مجموع الغيابات'),
     ]);
     for (final name in students) {
-      final days = (absences[name] ?? [])
-          .where((e) => month == null || e.startsWith(month))
-          .toList();
+      final days = absences[name] ?? [];
       sheet.appendRow([
         TextCellValue(name),
         for (final d in dates)
@@ -1882,39 +1843,7 @@ class _AttendancePageState extends State<AttendancePage> {
         IntCellValue(days.length),
       ]);
     }
-    var summary = '';
-    if (month != null) {
-      final year = int.parse(month.substring(0, 4));
-      final number = int.parse(month.substring(5, 7));
-      final work = <String>{};
-      for (var day = 1; day <= DateTime(year, number + 1, 0).day; day++) {
-        final d = DateTime(year, number, day);
-        if (!d.isAfter(DateTime.now()) && isWorkDay(d)) work.add(format(d));
-      }
-      final total = work.length * students.length * 2;
-      var missed = 0;
-      for (final name in students) {
-        missed += (absences[name] ?? [])
-            .where((e) => work.contains(e.split('|').first))
-            .length;
-      }
-      final rate = total == 0 ? 0.0 : (total - missed) * 100 / total;
-      final lines = [
-        ['الحضور الكلي', '$total'],
-        ['عدد الغيابات', '$missed'],
-        ['الحضور الفعلي', '${total - missed}'],
-        ['نسبة الحضور', '${rate.toStringAsFixed(2)}%'],
-        ['نسبة الغياب', total == 0 ? '0%' : '${(100 - rate).toStringAsFixed(2)}%'],
-      ];
-      final report = book['الحصيلة'];
-      report.isRTL = true;
-      for (final line in lines) {
-        report.appendRow([TextCellValue(line[0]), TextCellValue(line[1])]);
-      }
-      summary = lines.map((l) => '${l[0]}: ${l[1]}').join('\n');
-    }
-    final daysOff =
-        holidays.where((h) => month == null || h.startsWith(month)).toList();
+    final daysOff = holidays;
     if (daysOff.isNotEmpty) {
       final off = book['العطل'];
       off.isRTL = true;
@@ -1923,18 +1852,9 @@ class _AttendancePageState extends State<AttendancePage> {
         off.appendRow([TextCellValue(h)]);
       }
     }
-    final file = File(
-        '${(await getTemporaryDirectory()).path}/غيابات_${month ?? today}.xlsx');
+    final file = File('${(await getTemporaryDirectory()).path}/غيابات_$today.xlsx');
     await file.writeAsBytes(book.encode()!);
-    if (month == null) {
-      await Share.shareXFiles([XFile(file.path)]);
-    } else {
-      // The share sheet has no recipient field, so the address is copied.
-      await Clipboard.setData(ClipboardData(text: '${mail['email']}'));
-      say('نسخنا البريد: الصقه في خانة المرسل إليه');
-      await Share.shareXFiles([XFile(file.path)],
-          subject: 'غيابات ${classes[current]['name']} $month', text: summary);
-    }
+    await Share.shareXFiles([XFile(file.path)]);
   }
 
   // Fixed Algerian national holidays; other days off are added by the user.
@@ -2230,8 +2150,9 @@ class _AttendancePageState extends State<AttendancePage> {
           IconButton(
               icon: const Icon(Icons.share),
               tooltip: 'تصدير',
-              onPressed: students.isEmpty ? null : () => exportList()),
+              onPressed: students.isEmpty ? null : exportList),
         ]),
+        bottomNavigationBar: const DateFooter(),
         floatingActionButton: classes.isEmpty
             ? null
             : FloatingActionButton.extended(
@@ -2308,17 +2229,6 @@ class _AttendancePageState extends State<AttendancePage> {
                     onPressed: () => showMonth(hours: false),
                     icon: const Icon(Icons.bar_chart),
                     label: const Text('حصيلة الشهر'),
-                  ),
-                  IconButton.filledTonal(
-                    onPressed: () {
-                      if ('${mail['email']}'.isEmpty) {
-                        say('أضف البريد من الإعدادات أولا');
-                      } else {
-                        exportList(month: shown.substring(0, 7));
-                      }
-                    },
-                    icon: const Icon(Icons.email),
-                    tooltip: 'إرسال تقرير الشهر',
                   ),
                   IconButton.filledTonal(
                     onPressed: () => showMonth(hours: true),
