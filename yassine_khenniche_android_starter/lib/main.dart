@@ -12,6 +12,105 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+String appPin = ''; // empty: no code
+
+Future<File> _pinFile() async =>
+    File('${(await getApplicationDocumentsDirectory()).path}/pin.txt');
+
+Future<void> setPin(String value) async {
+  await (await _pinFile()).writeAsString(value, flush: true);
+  appPin = value;
+}
+
+Future<String?> askPin(BuildContext context, String title) {
+  var value = '';
+  return showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text(title, textDirection: TextDirection.rtl),
+      content: TextFormField(
+        autofocus: true,
+        obscureText: true,
+        maxLength: 4,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        onChanged: (v) => value = v,
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+        FilledButton(
+            onPressed: () => Navigator.pop(d, value),
+            child: const Text('موافق')),
+      ],
+    ),
+  );
+}
+
+// Sets, changes or removes the code. The old code is required first.
+Future<void> managePin(BuildContext context, {bool remove = false}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  void say(String text) =>
+      messenger.showSnackBar(SnackBar(content: Text(text)));
+  if (appPin.isNotEmpty) {
+    final old = await askPin(context, 'أدخل الرمز الحالي');
+    if (old == null) return;
+    if (old != appPin) return say('الرمز غير صحيح');
+  }
+  if (remove) {
+    await setPin('');
+    return say('تم إلغاء الرمز');
+  }
+  if (!context.mounted) return;
+  final first = await askPin(context, 'اختر رمزا من 4 أرقام');
+  if (first == null) return;
+  if (!RegExp(r'^[0-9]{4}$').hasMatch(first)) {
+    return say('يجب أن يتكون الرمز من 4 أرقام');
+  }
+  if (!context.mounted) return;
+  final second = await askPin(context, 'أعد كتابة الرمز');
+  if (second == null) return;
+  if (second != first) return say('الرمزان غير متطابقين');
+  await setPin(first);
+  say('تم حفظ الرمز');
+}
+
+class Gate extends StatefulWidget {
+  const Gate({super.key});
+  @override
+  State<Gate> createState() => _GateState();
+}
+
+class _GateState extends State<Gate> {
+  bool open = appPin.isEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    if (open) return const HomePage();
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(40),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.lock, size: 60, color: gold),
+            const SizedBox(height: 16),
+            const Text('أدخل رمز التطبيق', textDirection: TextDirection.rtl),
+            TextField(
+              autofocus: true,
+              obscureText: true,
+              maxLength: 4,
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              onChanged: (v) {
+                if (v == appPin) setState(() => open = true);
+              },
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 final ValueNotifier<bool> darkMode = ValueNotifier<bool>(false);
 
 Future<File> _darkFile() async =>
@@ -26,6 +125,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     darkMode.value = await (await _darkFile()).readAsString() == 'true';
+  } catch (_) {}
+  try {
+    appPin = await (await _pinFile()).readAsString();
   } catch (_) {}
   runApp(const YassineApp());
 }
@@ -278,6 +380,7 @@ const String userGuide = """
 
 7. الإعدادات
 • الوضع المظلم.
+• رمز قفل اختياري من 4 أرقام. لا يمكن استرجاعه إذا نسيته.
 • اتجاه التعبئة: عمودي أو أفقي.
 • اللغة: العربية، الفرنسية، الإنجليزية.
 
@@ -328,13 +431,14 @@ class YassineApp extends StatelessWidget {
           centerTitle: true,
         ),
       ),
-      home: const HomePage(),
+      home: const Gate(),
     ));
   }
 }
 
 class SchoolBanner extends StatelessWidget {
-  const SchoolBanner({super.key, this.language = 'ar'});
+  const SchoolBanner({super.key, this.language = 'ar', this.flush = false});
+  final bool flush;
   final String language;
 
   String tx(String ar, String en) => language == 'en' ? en : ar;
@@ -345,7 +449,10 @@ class SchoolBanner extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-          color: navy, borderRadius: BorderRadius.circular(20)),
+          color: navy,
+          borderRadius: flush
+              ? const BorderRadius.vertical(bottom: Radius.circular(24))
+              : BorderRadius.circular(20)),
       child: Column(children: [
         const Icon(Icons.school, color: gold, size: 38),
         const SizedBox(height: 8),
@@ -354,8 +461,9 @@ class SchoolBanner extends StatelessWidget {
             textDirection: language == 'en' ? TextDirection.ltr : TextDirection.rtl,
             style: const TextStyle(color: Colors.white, fontSize: 17,
                 fontWeight: FontWeight.bold)),
-        Text(tx('المدرسة العليا للأساتذة قسنطينة',
-                'Higher School for Teachers, Constantine'),
+        Text(tx('المدرسة العليا للأساتذة قسنطينة ENSC',
+                'Higher School for Teachers, Constantine (ENSC)'),
+            textDirection: language == 'en' ? TextDirection.ltr : TextDirection.rtl,
             textAlign: TextAlign.center,
             style: const TextStyle(color: gold, fontSize: 12)),
       ]),
@@ -381,6 +489,25 @@ void openSettings(BuildContext context) {
                   value: dark,
                   onChanged: setDarkMode,
                 ),
+                ListTile(
+                  leading: const Icon(Icons.lock),
+                  title: const Text('تعيين أو تغيير رمز القفل (اختياري)',
+                      textDirection: TextDirection.rtl),
+                  onTap: () async {
+                    await managePin(context);
+                    refresh(() {});
+                  },
+                ),
+                if (appPin.isNotEmpty)
+                  ListTile(
+                    leading: const Icon(Icons.lock_open),
+                    title: const Text('إلغاء رمز القفل',
+                        textDirection: TextDirection.rtl),
+                    onTap: () async {
+                      await managePin(context, remove: true);
+                      refresh(() {});
+                    },
+                  ),
                 ListTile(
                   leading: const Icon(Icons.help_outline),
                   title: const Text('إرشادات استعمال التطبيق',
@@ -484,23 +611,27 @@ class HomePage extends StatelessWidget {
                 onPressed: () => openSettings(context),
               ),
             ],
+            backgroundColor: navy,
+            elevation: 0,
+            scrolledUnderElevation: 0,
             title: const Column(children: [
           Text('ياسين خنيش', style: TextStyle(fontWeight: FontWeight.bold)),
           Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
         ])),
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(children: [
-              const SchoolBanner(),
-              const SizedBox(height: 24),
+        body: SingleChildScrollView(
+          child: Column(children: [
+            const SchoolBanner(flush: true),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(children: [
               card(context, 'التعبئة الصوتية لملفات Excel', Icons.mic,
                   const [navy, Color(0xFF1B4B8F)], const ExcelHome()),
               card(context, 'تسجيل الغيابات', Icons.how_to_reg,
                   const [Color(0xFF0B4F4A), Color(0xFF168A7E)],
                   const AttendancePage()),
-            ]),
-          ),
+              ]),
+            ),
+          ]),
         ),
       ),
     );
@@ -1898,7 +2029,7 @@ class _AttendancePageState extends State<AttendancePage> {
                       rows: [
                         for (final s in students)
                           DataRow(cells: [
-                            DataCell(Text(s)),
+                            DataCell(Text('${students.indexOf(s) + 1} - $s')),
                             for (final d in days)
                               DataCell(square(d, mark(s, d),
                                   absent: isWorkDay(d) &&
@@ -2027,7 +2158,7 @@ class _AttendancePageState extends State<AttendancePage> {
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                         child: Row(children: [
-                          Expanded(child: Text('$name  ($total)')),
+                          Expanded(child: Text('${i + 1} - $name  ($total)')),
                           box(name, 'am', 'ص'),
                           box(name, 'pm', 'م'),
                         ]),
