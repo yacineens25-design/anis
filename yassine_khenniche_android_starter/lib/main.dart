@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
-import 'package:excel/excel.dart';
+import 'package:excel/excel.dart' hide Border, BorderStyle;
 import 'package:xml/xml.dart' as x;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -286,8 +286,11 @@ const String userGuide = """
 
 9. تسجيل الغيابات
 • اضغط زر الغيابات في أعلى الشاشة، ثم استورد قائمة التلاميذ.
-• اضغط سجل بالصوت وقل: محمد أحمد غائب (أو حاضر للإلغاء).
-• يمكنك التسجيل يدويًا بالضغط على المربع أمام الاسم.
+• اضغط سجل بالصوت وقل: محمد أحمد غائب صباحا (أو مساء).
+• يدويًا: ضغطتان لتسجيل الغياب، و4 ضغطات لحذفه.
+• اضغط على التاريخ لعرض غيابات يوم سابق.
+• زر % يحسب نسب الشهر، ورمز + يضيف أيام العطل والندوات.
+• فوق القائمة: حصيلة الشهر، ورمز الساعة لساعات الغياب (صباح 3، مساء 2).
 
 تنبيهات مهمة
 • صدّر عملك قبل إغلاق التطبيق، لأنه لا يحفظ التعبئة تلقائيًا.
@@ -1041,7 +1044,64 @@ class _AttendancePageState extends State<AttendancePage> {
   String heard = '';
   bool listening = false;
 
-  String get today => DateTime.now().toIso8601String().substring(0, 10);
+  DateTime? picked; // null means today
+  List<String> holidays = [];
+  int taps = 0;
+  String tapped = '';
+  Timer? timer;
+
+  String format(DateTime d) => d.toIso8601String().substring(0, 10);
+  String get today => format(DateTime.now());
+  String get shown => format(picked ?? DateTime.now());
+
+  Future<void> pickDate() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: picked ?? DateTime.now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+    if (date == null || !mounted) return;
+    setState(() => picked = format(date) == today ? null : date);
+  }
+
+  bool isAbsent(String name, String period) =>
+      absences[name]?.contains('$shown|$period') ?? false;
+
+  // 2 taps record an absence, 4 taps remove it.
+  void tapBox(String name, String period) {
+    final key = '$name|$period';
+    taps = key == tapped ? taps + 1 : 1;
+    tapped = key;
+    timer?.cancel();
+    final absent = isAbsent(name, period);
+    if (taps == (absent ? 4 : 2)) {
+      taps = 0;
+      mark(name, !absent, period);
+      return;
+    }
+    timer = Timer(const Duration(milliseconds: 600), () => taps = 0);
+  }
+
+  Widget box(String name, String period, String label) {
+    final absent = isAbsent(name, period);
+    final colors = Theme.of(context).colorScheme;
+    return Expanded(
+      child: InkWell(
+        onTap: () => tapBox(name, period),
+        child: Container(
+          margin: const EdgeInsets.all(4),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: absent ? colors.errorContainer : null,
+            border: Border.all(color: colors.outline),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(absent ? '$label: غائب' : label, textAlign: TextAlign.center),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -1052,6 +1112,7 @@ class _AttendancePageState extends State<AttendancePage> {
   @override
   void dispose() {
     speech.cancel();
+    timer?.cancel();
     super.dispose();
   }
 
@@ -1064,14 +1125,18 @@ class _AttendancePageState extends State<AttendancePage> {
       if (!mounted) return;
       setState(() {
         students = List<String>.from(data['students']);
+        holidays = List<String>.from(data['holidays'] ?? []);
         absences = (data['absences'] as Map).map(
-            (k, v) => MapEntry(k as String, List<String>.from(v)));
+            (k, v) => MapEntry(k as String, List<String>.from(v)
+                // Older records had a date only: count them as morning.
+                .map((e) => e.contains('|') ? e : '$e|am').toList()));
       });
     } catch (_) {}
   }
 
   Future<void> save() async => (await dataFile()).writeAsString(
-      jsonEncode({'students': students, 'absences': absences}));
+      jsonEncode(
+      {'students': students, 'absences': absences, 'holidays': holidays}));
 
   void say(String text) {
     if (!mounted) return;
@@ -1125,15 +1190,16 @@ class _AttendancePageState extends State<AttendancePage> {
     }
   }
 
-  void mark(String name, bool absent) {
+  void mark(String name, bool absent, String period) {
     final days = absences.putIfAbsent(name, () => []);
-    final date = today;
+    final entry = '$shown|$period';
     setState(() {
-      days.remove(date);
-      if (absent) days.add(date);
+      days.remove(entry);
+      if (absent) days.add(entry);
     });
     save();
-    say('$name: ${absent ? 'غائب' : 'حاضر'}');
+    final when = period == 'am' ? 'صباحا' : 'مساءا';
+    say('$name: ${absent ? 'غائب' : 'حاضر'} $when ($shown)');
   }
 
   Future<void> handleSpeech(String text) async {
@@ -1141,6 +1207,12 @@ class _AttendancePageState extends State<AttendancePage> {
     final present = words.any((w) => w == 'حاضر' || w == 'حاضره');
     final absent = words.any((w) => w == 'غايب' || w == 'غايبه');
     if (!present && !absent) return say('قل الاسم ثم كلمة غائب');
+    final morning = words.any((w) => w.startsWith('صباح'));
+    final evening = words.any((w) => w.startsWith('مسا'));
+    final period = morning
+        ? 'am'
+        : evening || DateTime.now().hour >= 12 ? 'pm' : 'am';
+    words.removeWhere((w) => w.startsWith('صباح') || w.startsWith('مسا'));
     words.removeWhere((w) =>
         ['حاضر', 'حاضره', 'غايب', 'غايبه'].contains(w) || w.isEmpty);
     if (words.isEmpty) return say('لم أسمع الاسم');
@@ -1161,7 +1233,7 @@ class _AttendancePageState extends State<AttendancePage> {
         ],
       ),
     );
-    if (chosen != null && mounted) mark(chosen, absent);
+    if (chosen != null && mounted) mark(chosen, absent, period);
   }
 
   Future<void> listen() async {
@@ -1189,20 +1261,29 @@ class _AttendancePageState extends State<AttendancePage> {
   }
 
   Future<void> exportList() async {
-    final dates = absences.values.expand((d) => d).toSet().toList()..sort();
+    final dates = absences.values
+        .expand((d) => d.map((e) => e.split('|').first))
+        .toSet()
+        .toList()
+      ..sort();
     final book = Excel.createExcel();
     final sheet = book['Sheet1'];
     sheet.isRTL = true;
     sheet.appendRow([
       TextCellValue('التلميذ'),
-      for (final d in dates) TextCellValue(d),
+      for (final d in dates) ...[
+        TextCellValue('$d صباحا'),
+        TextCellValue('$d مساءا'),
+      ],
       TextCellValue('مجموع الغيابات'),
     ]);
     for (final name in students) {
       final days = absences[name] ?? [];
       sheet.appendRow([
         TextCellValue(name),
-        for (final d in dates) TextCellValue(days.contains(d) ? 'غائب' : ''),
+        for (final d in dates)
+          for (final p in ['am', 'pm'])
+            TextCellValue(days.contains('$d|$p') ? 'غائب' : ''),
         IntCellValue(days.length),
       ]);
     }
@@ -1211,12 +1292,347 @@ class _AttendancePageState extends State<AttendancePage> {
     await Share.shareXFiles([XFile(file.path)]);
   }
 
+  // Fixed Algerian national holidays; other days off are added by the user.
+  bool isWorkDay(DateTime d) {
+    final date = format(d);
+    const national = ['01-01', '01-12', '05-01', '07-05', '11-01'];
+    return d.weekday != DateTime.friday &&
+        d.weekday != DateTime.saturday &&
+        !national.contains(date.substring(5)) &&
+        !holidays.contains(date);
+  }
+
+  Future<void> addHolidays() async {
+    final range = await showDateRangePicker(
+        context: context, firstDate: DateTime(2020), lastDate: DateTime(2040));
+    if (range == null) return;
+    for (var d = range.start;
+        !d.isAfter(range.end);
+        d = DateTime(d.year, d.month, d.day + 1)) {
+      if (!holidays.contains(format(d))) holidays.add(format(d));
+    }
+    holidays.sort();
+    await save();
+  }
+
+  void manageDaysOff() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (context, refresh) => AlertDialog(
+            title: const Text('أيام العطل والندوات'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final day = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime.now(),
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2040),
+                      );
+                      if (day == null) return;
+                      if (!holidays.contains(format(day))) holidays.add(format(day));
+                      holidays.sort();
+                      await save();
+                      refresh(() {});
+                    },
+                    icon: const Icon(Icons.event),
+                    label: const Text('إضافة يوم واحد'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await addHolidays();
+                      refresh(() {});
+                    },
+                    icon: const Icon(Icons.date_range),
+                    label: const Text('عطلة من يوم إلى يوم'),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 6, children: [
+                    for (final h in holidays)
+                      InputChip(
+                        label: Text(h),
+                        onDeleted: () {
+                          holidays.remove(h);
+                          save();
+                          refresh(() {});
+                        },
+                      ),
+                  ]),
+                ]),
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('إغلاق')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void openReport() {
+    final month = picked ?? DateTime.now();
+    final key = shown.substring(0, 7);
+    Navigator.push(context, MaterialPageRoute<void>(
+      builder: (_) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(builder: (context, refresh) {
+          final now = DateTime.now();
+          final length = DateTime(month.year, month.month + 1, 0).day;
+          final workDays = <String>{};
+          for (var day = 1; day <= length; day++) {
+            final d = DateTime(month.year, month.month, day);
+            if (!d.isAfter(now) && isWorkDay(d)) workDays.add(format(d));
+          }
+          int count(String name) => (absences[name] ?? [])
+              .where((e) => workDays.contains(e.split('|').first))
+              .length;
+          String rates(int total, int missed) {
+            if (total == 0) return 'لا توجد أيام عمل';
+            final present = (total - missed) * 100 / total;
+            return 'الحضور: ${present.toStringAsFixed(2)}%   '
+                'الغياب: ${(100 - present).toStringAsFixed(2)}%';
+          }
+          final total = workDays.length * students.length * 2;
+          final missed = students.fold<int>(0, (n, s) => n + count(s));
+          final unfinished = DateTime(month.year, month.month, length).isAfter(now);
+          return Scaffold(
+            appBar: AppBar(title: Text('حصيلة الشهر $key')),
+            body: ListView(padding: const EdgeInsets.all(16), children: [
+              if (unfinished) const Text('الشهر لم ينته: الحساب إلى غاية اليوم.'),
+              Text('أيام العمل: ${workDays.length}\n'
+                  'عدد التلاميذ: ${students.length}\n'
+                  'الحضور الكلي: $total\n'
+                  'عدد الغيابات: $missed\n'
+                  'الحضور الفعلي: ${total - missed}',
+                  style: const TextStyle(fontSize: 16, height: 1.8)),
+              Text(rates(total, missed),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const Divider(height: 32),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await addHolidays();
+                  refresh(() {});
+                },
+                icon: const Icon(Icons.event_busy),
+                label: const Text('إضافة أيام عطلة'),
+              ),
+              Wrap(spacing: 6, children: [
+                for (final h in holidays.where((h) => h.startsWith(key)))
+                  InputChip(
+                    label: Text(h),
+                    onDeleted: () {
+                      holidays.remove(h);
+                      save();
+                      refresh(() {});
+                    },
+                  ),
+              ]),
+              const Divider(height: 32),
+              for (final s in students)
+                ListTile(
+                  title: Text(s),
+                  subtitle: Text(
+                      'الغيابات: ${count(s)}\n${rates(workDays.length * 2, count(s))}'),
+                ),
+            ]),
+          );
+        }),
+      ),
+    ));
+  }
+
+  // Popup with a month selector: class totals, or hours per student.
+  void showMonth({required bool hours}) {
+    const names = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية',
+      'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+    final start = picked ?? DateTime.now();
+    var month = DateTime(start.year, start.month);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(builder: (context, refresh) {
+          final now = DateTime.now();
+          final length = DateTime(month.year, month.month + 1, 0).day;
+          final workDays = <String>{};
+          for (var day = 1; day <= length; day++) {
+            final d = DateTime(month.year, month.month, day);
+            if (!d.isAfter(now) && isWorkDay(d)) workDays.add(format(d));
+          }
+          List<String> missedBy(String name) => (absences[name] ?? [])
+              .where((e) => workDays.contains(e.split('|').first))
+              .toList();
+
+          final Widget content;
+          if (hours) {
+            content = ListView(shrinkWrap: true, children: [
+              for (final s in students)
+                Builder(builder: (context) {
+                  final missed = missedBy(s);
+                  final am = missed.where((e) => e.endsWith('|am')).length;
+                  final pm = missed.length - am;
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(s),
+                    subtitle: Text('الغيابات: ${missed.length}  (صباح: $am، مساء: $pm)'),
+                    trailing: Text('${am * 3 + pm * 2} سا'),
+                  );
+                }),
+            ]);
+          } else {
+            final total = workDays.length * students.length * 2;
+            final missed = students.fold<int>(0, (n, s) => n + missedBy(s).length);
+            final rate = total == 0 ? 0.0 : (total - missed) * 100 / total;
+            content = Text(
+              total == 0
+                  ? 'لا توجد أيام عمل في هذا الشهر إلى اليوم.'
+                  : 'الحضور الكلي: $total\n'
+                      'الحضور الفعلي: ${total - missed}\n'
+                      'عدد الغيابات: $missed\n'
+                      'نسبة الحضور: ${rate.toStringAsFixed(2)}%\n'
+                      'نسبة الغياب: ${(100 - rate).toStringAsFixed(2)}%',
+              style: const TextStyle(fontSize: 16, height: 1.9),
+            );
+          }
+
+          void move(int step) => refresh(
+              () => month = DateTime(month.year, month.month + step));
+
+          return AlertDialog(
+            title: Text(hours ? 'ساعات الغياب' : 'حصيلة الشهر'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  TextButton(onPressed: () => move(-1), child: const Text('السابق')),
+                  Text('${names[month.month - 1]} ${month.year}'),
+                  TextButton(onPressed: () => move(1), child: const Text('التالي')),
+                ]),
+                const Divider(),
+                Flexible(child: content),
+              ]),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('إغلاق')),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
+  // Whole month at once: one row per student, one column per day.
+  void openMonthTable() {
+    const names = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية',
+      'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+    final start = picked ?? DateTime.now();
+    var month = DateTime(start.year, start.month);
+    Navigator.push(context, MaterialPageRoute<void>(
+      builder: (_) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(builder: (context, refresh) {
+          final length = DateTime(month.year, month.month + 1, 0).day;
+          final days = [
+            for (var d = 1; d <= length; d++) DateTime(month.year, month.month, d)
+          ];
+          final work = days.where(isWorkDay).length;
+          // Blue: Friday and Saturday. Yellow: holidays and seminars.
+          Color? dayColor(DateTime d) {
+            if (d.weekday == DateTime.friday || d.weekday == DateTime.saturday) {
+              return Colors.blue.shade300;
+            }
+            return isWorkDay(d) ? null : Colors.yellow.shade600;
+          }
+          Widget square(DateTime d, String text, {bool absent = false}) {
+            final color = absent ? Colors.red.shade600 : dayColor(d);
+            return Container(
+              width: 34,
+              height: 40,
+              alignment: Alignment.center,
+              color: color,
+              child: Text(text, style: color == null
+                  ? null
+                  : TextStyle(color: absent ? Colors.white : Colors.black)),
+            );
+          }
+          String mark(String name, DateTime d) {
+            if (!isWorkDay(d)) return 'ع';
+            final date = format(d);
+            final list = absences[name] ?? [];
+            final am = list.contains('$date|am');
+            final pm = list.contains('$date|pm');
+            if (am || pm) return [if (am) 'ص', if (pm) 'م'].join(' ');
+            return date.compareTo(today) > 0 ? '' : '✓';
+          }
+          void move(int step) => refresh(
+              () => month = DateTime(month.year, month.month + step));
+
+          return Scaffold(
+            appBar: AppBar(title: Text('${names[month.month - 1]} ${month.year}')),
+            body: Column(children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                TextButton(onPressed: () => move(-1), child: const Text('الشهر السابق')),
+                TextButton(onPressed: () => move(1), child: const Text('الشهر التالي')),
+              ]),
+              Text('أيام العمل: $work    أيام بدون عمل: ${length - work}'),
+              const Text('✓ حاضر   ص غياب صباحا   م غياب مساءا   ع بدون عمل'),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: DataTable(
+                      columnSpacing: 4,
+                      columns: [
+                        const DataColumn(label: Text('التلميذ')),
+                        for (final d in days) DataColumn(label: square(d, '${d.day}')),
+                      ],
+                      rows: [
+                        for (final s in students)
+                          DataRow(cells: [
+                            DataCell(Text(s)),
+                            for (final d in days)
+                              DataCell(square(d, mark(s, d),
+                                  absent: isWorkDay(d) &&
+                                      (mark(s, d).contains('ص') ||
+                                          mark(s, d).contains('م')))),
+                          ]),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+          );
+        }),
+      ),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(title: const Text('تسجيل الغيابات'), actions: [
+          IconButton(
+              icon: const Icon(Icons.add),
+              tooltip: 'أيام العطل والندوات',
+              onPressed: manageDaysOff),
+          IconButton(
+              icon: const Icon(Icons.percent),
+              tooltip: 'حصيلة الشهر',
+              onPressed: students.isEmpty ? null : openReport),
           IconButton(
               icon: const Icon(Icons.upload_file),
               tooltip: 'استيراد قائمة التلاميذ',
@@ -1242,21 +1658,51 @@ class _AttendancePageState extends State<AttendancePage> {
             : Column(children: [
                 Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Text('تاريخ اليوم: $today\n$heard',
-                      textAlign: TextAlign.center),
+                  child: Column(children: [
+                    OutlinedButton.icon(
+                      onPressed: pickDate,
+                      icon: const Icon(Icons.calendar_month),
+                      label: Text(picked == null ? 'تاريخ اليوم: $shown' : 'تاريخ: $shown'),
+                    ),
+                    Text(heard),
+                  ]),
                 ),
+                Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+                  OutlinedButton.icon(
+                    onPressed: openMonthTable,
+                    icon: const Icon(Icons.calendar_view_month),
+                    label: const Text('إظهار الشهر'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () => showMonth(hours: false),
+                    icon: const Icon(Icons.bar_chart),
+                    label: const Text('حصيلة الشهر'),
+                  ),
+                  IconButton.filledTonal(
+                    onPressed: () => showMonth(hours: true),
+                    icon: const Icon(Icons.access_time),
+                    tooltip: 'ساعات الغياب',
+                  ),
+                ]),
                 Expanded(
                   child: ListView.builder(
                     padding: const EdgeInsets.only(bottom: 90),
                     itemCount: students.length,
                     itemBuilder: (context, i) {
-                      final days = absences[students[i]] ?? [];
-                      return CheckboxListTile(
-                        title: Text(students[i]),
-                        subtitle: Text('مجموع الغيابات: ${days.length}'),
-                        secondary: Text(days.contains(today) ? 'غائب' : ''),
-                        value: days.contains(today),
-                        onChanged: (v) => mark(students[i], v ?? false),
+                      final name = students[i];
+                      final total = absences[name]?.length ?? 0;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('$name  (مجموع الغيابات: $total)'),
+                            Row(children: [
+                              box(name, 'am', 'صباحا'),
+                              box(name, 'pm', 'مساءا'),
+                            ]),
+                          ],
+                        ),
                       );
                     },
                   ),
