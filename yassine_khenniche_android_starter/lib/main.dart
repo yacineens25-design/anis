@@ -662,6 +662,7 @@ class HomePage extends StatelessWidget {
           Text('ياسين خنيش', style: TextStyle(fontWeight: FontWeight.bold)),
           Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
         ])),
+        bottomNavigationBar: const DateFooter(),
         body: SingleChildScrollView(
           child: Column(children: [
             const Padding(
@@ -2183,8 +2184,6 @@ class _AttendancePageState extends State<AttendancePage> {
                           onSelected: (v) {
                             if (v == -1) {
                               importList();
-                            } else if (v == -2) {
-                              importList(newClass: false);
                             } else if (v == -3) {
                               deleteClass();
                             } else if (v == -4) {
@@ -2206,7 +2205,6 @@ class _AttendancePageState extends State<AttendancePage> {
                             const PopupMenuItem(value: -1, child: Text('إضافة قسم جديد')),
                             const PopupMenuItem(value: -4, child: Text('إضافة اسم إلى القائمة')),
                             const PopupMenuItem(value: -5, child: Text('حذف اسم من القائمة')),
-                            const PopupMenuItem(value: -2, child: Text('تحديث قائمة هذا القسم')),
                             const PopupMenuItem(value: -3, child: Text('حذف هذا القسم')),
                           ],
                           child: Chip(
