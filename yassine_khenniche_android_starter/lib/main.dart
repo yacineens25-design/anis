@@ -333,6 +333,108 @@ class YassineApp extends StatelessWidget {
   }
 }
 
+class SchoolBanner extends StatelessWidget {
+  const SchoolBanner({super.key, this.language = 'ar'});
+  final String language;
+
+  String tx(String ar, String en) => language == 'en' ? en : ar;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+          color: navy, borderRadius: BorderRadius.circular(20)),
+      child: Column(children: [
+        const Icon(Icons.school, color: gold, size: 38),
+        const SizedBox(height: 8),
+        Text(tx('التعبئة الصوتية لملفات Excel', 'Voice-assisted Excel Entry'),
+            textAlign: TextAlign.center,
+            textDirection: language == 'en' ? TextDirection.ltr : TextDirection.rtl,
+            style: const TextStyle(color: Colors.white, fontSize: 17,
+                fontWeight: FontWeight.bold)),
+        Text(tx('المدرسة العليا للأساتذة قسنطينة',
+                'Higher School for Teachers, Constantine'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: gold, fontSize: 12)),
+      ]),
+    );
+  }
+}
+
+void openSettings(BuildContext context) {
+  String tx(String ar, String en) =>
+      _ExcelHomeState.language == 'en' ? en : ar;
+    Navigator.push(context, MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: Text(tx('الإعدادات', 'Settings'))),
+        body: ValueListenableBuilder<bool>(
+          valueListenable: darkMode,
+          builder: (context, dark, _) => StatefulBuilder(
+            builder: (context, refresh) => ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.dark_mode),
+                  title: Text(tx('الوضع المظلم', 'Dark mode')),
+                  value: dark,
+                  onChanged: setDarkMode,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.help_outline),
+                  title: const Text('إرشادات استعمال التطبيق',
+                      textDirection: TextDirection.rtl),
+                  onTap: () => Navigator.push(context, MaterialPageRoute<void>(
+                    builder: (_) => Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: Scaffold(
+                        appBar: AppBar(title: const Text('إرشادات استعمال التطبيق')),
+                        body: const SingleChildScrollView(
+                          padding: EdgeInsets.all(16),
+                          child: Text(userGuide, style: TextStyle(fontSize: 16, height: 1.7)),
+                        ),
+                      ),
+                    ),
+                  )),
+                ),
+                const Divider(),
+                Text(tx('إعدادات التعبئة', 'Entry settings')),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  segments: [
+                    ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
+                    ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
+                  ],
+                  selected: {_ExcelHomeState.verticalMove},
+                  onSelectionChanged: (v) {
+                    _ExcelHomeState.verticalMove = v.first;
+                    refresh(() {});
+                  },
+                ),
+                const Divider(height: 32),
+                Text(tx('اللغة', 'Language')),
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'ar', label: Text('العربية')),
+                    ButtonSegment(value: 'fr', label: Text('Français')),
+                    ButtonSegment(value: 'en', label: Text('English')),
+                  ],
+                  selected: {_ExcelHomeState.language},
+                  onSelectionChanged: (v) {
+                    _ExcelHomeState.language = v.first;
+                    refresh(() {});
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+  }
+
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
@@ -373,12 +475,25 @@ class HomePage extends StatelessWidget {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(title: const Text('ياسين خنيش',
-            style: TextStyle(fontWeight: FontWeight.bold))),
+        appBar: AppBar(
+            actions: [
+              // The page is right-to-left, so "actions" sit on the left.
+              IconButton(
+                icon: const Icon(Icons.settings),
+                tooltip: 'الإعدادات',
+                onPressed: () => openSettings(context),
+              ),
+            ],
+            title: const Column(children: [
+          Text('ياسين خنيش', style: TextStyle(fontWeight: FontWeight.bold)),
+          Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
+        ])),
         body: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(children: [
+              const SchoolBanner(),
+              const SizedBox(height: 24),
               card(context, 'التعبئة الصوتية لملفات Excel', Icons.mic,
                   const [navy, Color(0xFF1B4B8F)], const ExcelHome()),
               card(context, 'تسجيل الغيابات', Icons.how_to_reg,
@@ -642,75 +757,6 @@ class _ExcelHomeState extends State<ExcelHome> {
 
   Color get accent => darkMode.value ? gold : navy;
 
-  void openSettings() {
-    Navigator.push(context, MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: Text(tx('الإعدادات', 'Settings'))),
-        body: ValueListenableBuilder<bool>(
-          valueListenable: darkMode,
-          builder: (context, dark, _) => StatefulBuilder(
-            builder: (context, refresh) => ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.dark_mode),
-                  title: Text(tx('الوضع المظلم', 'Dark mode')),
-                  value: dark,
-                  onChanged: setDarkMode,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.help_outline),
-                  title: const Text('إرشادات استعمال التطبيق',
-                      textDirection: TextDirection.rtl),
-                  onTap: () => Navigator.push(context, MaterialPageRoute<void>(
-                    builder: (_) => Directionality(
-                      textDirection: TextDirection.rtl,
-                      child: Scaffold(
-                        appBar: AppBar(title: const Text('إرشادات استعمال التطبيق')),
-                        body: const SingleChildScrollView(
-                          padding: EdgeInsets.all(16),
-                          child: Text(userGuide, style: TextStyle(fontSize: 16, height: 1.7)),
-                        ),
-                      ),
-                    ),
-                  )),
-                ),
-                const Divider(),
-                Text(tx('إعدادات التعبئة', 'Entry settings')),
-                const SizedBox(height: 8),
-                SegmentedButton<bool>(
-                  segments: [
-                    ButtonSegment(value: true, label: Text(tx('عمودي', 'Down'))),
-                    ButtonSegment(value: false, label: Text(tx('أفقي', 'Across'))),
-                  ],
-                  selected: {verticalMove},
-                  onSelectionChanged: (v) {
-                    setState(() => verticalMove = v.first);
-                    refresh(() {});
-                  },
-                ),
-                const Divider(height: 32),
-                Text(tx('اللغة', 'Language')),
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'ar', label: Text('العربية')),
-                    ButtonSegment(value: 'fr', label: Text('Français')),
-                    ButtonSegment(value: 'en', label: Text('English')),
-                  ],
-                  selected: {language},
-                  onSelectionChanged: (v) {
-                    setState(() => language = v.first);
-                    refresh(() {});
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ));
-  }
 
   Future<void> chooseSheet(String name) async {
     if (workbook == null) return;
@@ -1005,15 +1051,6 @@ class _ExcelHomeState extends State<ExcelHome> {
         : '—';
     return Scaffold(
       appBar: AppBar(
-        leadingWidth: 96,
-        leading: Row(children: [
-          const BackButton(),
-          IconButton(
-            icon: const Icon(Icons.settings),
-            tooltip: tx('الإعدادات', 'Settings'),
-            onPressed: openSettings,
-          ),
-        ]),
         title: Column(children: [
           Text(tx('ياسين خنيش', 'Yacine Khenniche'), style: const TextStyle(fontWeight: FontWeight.bold)),
           const Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
@@ -1025,21 +1062,7 @@ class _ExcelHomeState extends State<ExcelHome> {
         physics: tableFingers > 0 ? const NeverScrollableScrollPhysics() : null,
         padding: const EdgeInsets.all(16),
         children: [
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: navy, borderRadius: BorderRadius.circular(20)),
-            child: Column(children: [
-              const Icon(Icons.school, color: gold, size: 38),
-              const SizedBox(height: 8),
-              Text(tx('التعبئة الصوتية لملفات Excel', 'Voice-assisted Excel Entry'),
-                textDirection: language == 'en' ? TextDirection.ltr : TextDirection.rtl,
-                style: const TextStyle(color: Colors.white, fontSize: 17,
-                  fontWeight: FontWeight.bold)),
-              Text(tx('المدرسة العليا للأساتذة قسنطينة', 'Higher School for Teachers, Constantine'),
-                style: const TextStyle(color: gold, fontSize: 12)),
-            ]),
-          ),
+          SchoolBanner(language: language),
           const SizedBox(height: 14),
           FilledButton.icon(
             onPressed: importExcel,
@@ -1304,6 +1327,19 @@ class _AttendancePageState extends State<AttendancePage> {
             style: absent ? const TextStyle(color: Colors.white) : null),
       ),
     );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    speech.cancel();
+    timer?.cancel();
+    super.dispose();
   }
 
   Future<File> dataFile() async =>
