@@ -247,6 +247,54 @@ List<int> patchXlsx(List<int> original,
   return zip.ZipEncoder().encode(archive)!;
 }
 
+const String userGuide = """
+1. قبل البدء
+• اسمح للتطبيق باستعمال الميكروفون.
+• تأكد من تفعيل تطبيق Google، ويُفضّل الاتصال بالإنترنت.
+
+2. استيراد الملف
+• اضغط زر استيراد Excel واختر ملفًا بصيغة xlsx.
+• إذا كان فيه عدة أوراق، فاختر الورقة المطلوبة.
+
+3. تحديد الأعمدة
+• اختر عمود الاسم، وعمود اللقب (أو بدون).
+• اختر خانة بداية التعبئة.
+• أو اضغط مطولًا على خانة في الجدول.
+
+4. التعبئة بالصوت
+• تأكد من اسم التلميذ الحالي.
+• اضغط ابدأ الاستماع، وانطق العدد أو الكلمة.
+• راجع ما كُتب، ثم اعتمد القيمة.
+• الأعداد تُكتب بالأرقام: اثنا عشر ونصف = 12.5
+
+5. الإدخال اليدوي
+• اكتب القيمة، ثم اضغط حفظ الإدخال اليدوي.
+
+6. التعامل مع الجدول
+• الضغط المطول على الخانة يسمح لك بتحديد خانة بداية التعبئة أو خانة اللقب أو خانة الاسم.
+• ضغطتان: عرض النص كاملًا.
+• 3 ضغطات: تصحيح الخانة.
+• إصبعان: تكبير وتصغير الجدول.
+
+7. الإعدادات
+• الوضع المظلم.
+• اتجاه التعبئة: عمودي أو أفقي.
+• اللغة: العربية، الفرنسية، الإنجليزية.
+
+8. التصدير
+• اضغط تصدير ملف Excel، ثم احفظه أو شاركه.
+
+9. تسجيل الغيابات
+• اضغط زر الغيابات في أعلى الشاشة، ثم استورد قائمة التلاميذ.
+• اضغط سجل بالصوت وقل: محمد أحمد غائب (أو حاضر للإلغاء).
+• يمكنك التسجيل يدويًا بالضغط على المربع أمام الاسم.
+
+تنبيهات مهمة
+• صدّر عملك قبل إغلاق التطبيق، لأنه لا يحفظ التعبئة تلقائيًا.
+• احتفظ بنسخة من الملف الأصلي.
+• راجع النقاط قبل تسليمها، فقد يخطئ التعرف الصوتي.
+""";
+
 class YassineApp extends StatelessWidget {
   const YassineApp({super.key});
 
@@ -406,6 +454,23 @@ class _ExcelHomeState extends State<ExcelHome> {
                   title: Text(tx('الوضع المظلم', 'Dark mode')),
                   value: dark,
                   onChanged: setDarkMode,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.help_outline),
+                  title: const Text('إرشادات استعمال التطبيق',
+                      textDirection: TextDirection.rtl),
+                  onTap: () => Navigator.push(context, MaterialPageRoute<void>(
+                    builder: (_) => Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: Scaffold(
+                        appBar: AppBar(title: const Text('إرشادات استعمال التطبيق')),
+                        body: const SingleChildScrollView(
+                          padding: EdgeInsets.all(16),
+                          child: Text(userGuide, style: TextStyle(fontSize: 16, height: 1.7)),
+                        ),
+                      ),
+                    ),
+                  )),
                 ),
                 const Divider(),
                 Text(tx('إعدادات التعبئة', 'Entry settings')),
@@ -745,7 +810,17 @@ class _ExcelHomeState extends State<ExcelHome> {
           const Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
         ]),
         actions: [
-          IconButton(onPressed: importExcel, icon: const Icon(Icons.file_open)),
+          IconButton(
+            icon: const Icon(Icons.how_to_reg),
+            tooltip: 'تسجيل الغيابات',
+            onPressed: () async {
+              await speech.cancel();
+              if (!mounted) return;
+              setState(() => listening = false);
+              await Navigator.push(context, MaterialPageRoute<void>(
+                  builder: (_) => const AttendancePage()));
+            },
+          ),
         ],
       ),
       body: ListView(
@@ -948,6 +1023,245 @@ class _ExcelHomeState extends State<ExcelHome> {
           Text(status, textAlign: TextAlign.center,
             style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ],
+      ),
+    );
+  }
+}
+
+class AttendancePage extends StatefulWidget {
+  const AttendancePage({super.key});
+  @override
+  State<AttendancePage> createState() => _AttendancePageState();
+}
+
+class _AttendancePageState extends State<AttendancePage> {
+  final stt.SpeechToText speech = stt.SpeechToText();
+  List<String> students = [];
+  Map<String, List<String>> absences = {};
+  String heard = '';
+  bool listening = false;
+
+  String get today => DateTime.now().toIso8601String().substring(0, 10);
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    speech.cancel();
+    super.dispose();
+  }
+
+  Future<File> dataFile() async =>
+      File('${(await getApplicationDocumentsDirectory()).path}/attendance.json');
+
+  Future<void> load() async {
+    try {
+      final data = jsonDecode(await (await dataFile()).readAsString());
+      if (!mounted) return;
+      setState(() {
+        students = List<String>.from(data['students']);
+        absences = (data['absences'] as Map).map(
+            (k, v) => MapEntry(k as String, List<String>.from(v)));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> save() async => (await dataFile()).writeAsString(
+      jsonEncode({'students': students, 'absences': absences}));
+
+  void say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> importList() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+          type: FileType.custom, allowedExtensions: ['xlsx'], withData: true);
+      final bytes = picked?.files.single.bytes;
+      if (bytes == null) return;
+      final table = Excel.decodeBytes(bytes).tables.values.first;
+      final rows = table.rows
+          .map((r) => r.map((c) => c?.value?.toString().trim() ?? '').toList())
+          .toList();
+      final keys = ['اللقب', 'الاسم', 'اسم', 'nom', 'prénom', 'name'].map(_plain);
+      var header = -1;
+      var columns = <int>[];
+      for (var r = 0; r < rows.length && header < 0; r++) {
+        for (var c = 0; c < rows[r].length; c++) {
+          final title = _plain(rows[r][c]);
+          if (title.length < 30 && keys.any(title.contains)) columns.add(c);
+        }
+        if (columns.isNotEmpty) header = r;
+      }
+      if (header < 0) {
+        // No title found: take the first column that holds words.
+        for (var c = 0; c < table.maxColumns && columns.isEmpty; c++) {
+          if (rows.any((r) => c < r.length && r[c].isNotEmpty &&
+              double.tryParse(r[c]) == null)) {
+            columns = [c];
+          }
+        }
+      }
+      final names = <String>[];
+      for (var r = header + 1; r < rows.length; r++) {
+        var name = columns
+            .map((c) => c < rows[r].length ? rows[r][c] : '')
+            .where((v) => v.isNotEmpty)
+            .join(' ');
+        if (name.isEmpty) continue;
+        if (names.contains(name)) name = '$name (${names.length + 1})';
+        names.add(name);
+      }
+      if (names.isEmpty) return say('لم أجد أسماء في الملف');
+      setState(() => students = names);
+      await save();
+    } catch (e) {
+      say('تعذر استيراد الملف: $e');
+    }
+  }
+
+  void mark(String name, bool absent) {
+    final days = absences.putIfAbsent(name, () => []);
+    final date = today;
+    setState(() {
+      days.remove(date);
+      if (absent) days.add(date);
+    });
+    save();
+    say('$name: ${absent ? 'غائب' : 'حاضر'}');
+  }
+
+  Future<void> handleSpeech(String text) async {
+    final words = _plain(text).split(RegExp(r'\s+'));
+    final present = words.any((w) => w == 'حاضر' || w == 'حاضره');
+    final absent = words.any((w) => w == 'غايب' || w == 'غايبه');
+    if (!present && !absent) return say('قل الاسم ثم كلمة غائب');
+    words.removeWhere((w) =>
+        ['حاضر', 'حاضره', 'غايب', 'غايبه'].contains(w) || w.isEmpty);
+    if (words.isEmpty) return say('لم أسمع الاسم');
+    final matches = students.where((s) {
+      final parts = _plain(s).split(RegExp(r'\s+'));
+      return words.every(parts.contains);
+    }).toList();
+    if (matches.isEmpty) return say('لم أجد هذا الاسم: ${words.join(' ')}');
+    var chosen = matches.length == 1 ? matches.first : null;
+    chosen ??= await showDialog<String>(
+      context: context,
+      builder: (d) => SimpleDialog(
+        title: const Text('أي تلميذ تقصد؟'),
+        children: [
+          for (final m in matches)
+            SimpleDialogOption(
+                onPressed: () => Navigator.pop(d, m), child: Text(m)),
+        ],
+      ),
+    );
+    if (chosen != null && mounted) mark(chosen, absent);
+  }
+
+  Future<void> listen() async {
+    if (listening) {
+      await speech.stop();
+      return;
+    }
+    final ready = await speech.initialize(
+      onStatus: (status) {
+        if (mounted && status != 'listening') setState(() => listening = false);
+      },
+      onError: (e) => say('خطأ في الميكروفون: ${e.errorMsg}'),
+    );
+    if (!ready || !mounted) return say('الميكروفون غير متاح');
+    setState(() => listening = true);
+    await speech.listen(
+      localeId: 'ar_DZ',
+      pauseFor: const Duration(seconds: 3),
+      onResult: (result) {
+        if (!mounted) return;
+        setState(() => heard = result.recognizedWords);
+        if (result.finalResult) handleSpeech(result.recognizedWords);
+      },
+    );
+  }
+
+  Future<void> exportList() async {
+    final dates = absences.values.expand((d) => d).toSet().toList()..sort();
+    final book = Excel.createExcel();
+    final sheet = book['Sheet1'];
+    sheet.isRTL = true;
+    sheet.appendRow([
+      TextCellValue('التلميذ'),
+      for (final d in dates) TextCellValue(d),
+      TextCellValue('مجموع الغيابات'),
+    ]);
+    for (final name in students) {
+      final days = absences[name] ?? [];
+      sheet.appendRow([
+        TextCellValue(name),
+        for (final d in dates) TextCellValue(days.contains(d) ? 'غائب' : ''),
+        IntCellValue(days.length),
+      ]);
+    }
+    final file = File('${(await getTemporaryDirectory()).path}/غيابات_$today.xlsx');
+    await file.writeAsBytes(book.encode()!);
+    await Share.shareXFiles([XFile(file.path)]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('تسجيل الغيابات'), actions: [
+          IconButton(
+              icon: const Icon(Icons.upload_file),
+              tooltip: 'استيراد قائمة التلاميذ',
+              onPressed: importList),
+          IconButton(
+              icon: const Icon(Icons.share),
+              tooltip: 'تصدير',
+              onPressed: students.isEmpty ? null : exportList),
+        ]),
+        floatingActionButton: students.isEmpty
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: listen,
+                icon: Icon(listening ? Icons.stop : Icons.mic),
+                label: Text(listening ? 'إيقاف' : 'سجل بالصوت'),
+              ),
+        body: students.isEmpty
+            ? Center(
+                child: FilledButton.icon(
+                    onPressed: importList,
+                    icon: const Icon(Icons.upload_file),
+                    label: const Text('استيراد قائمة التلاميذ')))
+            : Column(children: [
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text('تاريخ اليوم: $today\n$heard',
+                      textAlign: TextAlign.center),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 90),
+                    itemCount: students.length,
+                    itemBuilder: (context, i) {
+                      final days = absences[students[i]] ?? [];
+                      return CheckboxListTile(
+                        title: Text(students[i]),
+                        subtitle: Text('مجموع الغيابات: ${days.length}'),
+                        secondary: Text(days.contains(today) ? 'غائب' : ''),
+                        value: days.contains(today),
+                        onChanged: (v) => mark(students[i], v ?? false),
+                      );
+                    },
+                  ),
+                ),
+              ]),
       ),
     );
   }
