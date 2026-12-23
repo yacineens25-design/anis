@@ -289,7 +289,8 @@ const String userGuide = """
 • اضغط سجل بالصوت وقل: محمد أحمد غائب صباحا (أو مساء).
 • يدويًا: ضغطتان لتسجيل الغياب، و4 ضغطات لحذفه.
 • اضغط على التاريخ لعرض غيابات يوم سابق.
-• زر % يحسب نسب الشهر، ورمز + يضيف أيام العطل والندوات.
+• رمز + يضيف أيام العطل والندوات.
+• زر القسم بجانب التاريخ: إضافة قسم أو التبديل بين الأقسام.
 • فوق القائمة: حصيلة الشهر، ورمز الساعة لساعات الغياب (صباح 3، مساء 2).
 
 تنبيهات مهمة
@@ -1046,6 +1047,8 @@ class _AttendancePageState extends State<AttendancePage> {
 
   DateTime? picked; // null means today
   List<String> holidays = [];
+  List<Map<String, dynamic>> classes = [];
+  int current = 0;
   int taps = 0;
   String tapped = '';
   Timer? timer;
@@ -1086,64 +1089,120 @@ class _AttendancePageState extends State<AttendancePage> {
   Widget box(String name, String period, String label) {
     final absent = isAbsent(name, period);
     final colors = Theme.of(context).colorScheme;
-    return Expanded(
-      child: InkWell(
-        onTap: () => tapBox(name, period),
-        child: Container(
-          margin: const EdgeInsets.all(4),
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: absent ? colors.errorContainer : null,
-            border: Border.all(color: colors.outline),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(absent ? '$label: غائب' : label, textAlign: TextAlign.center),
+    return InkWell(
+      onTap: () => tapBox(name, period),
+      child: Container(
+        width: 40,
+        height: 40,
+        alignment: Alignment.center,
+        margin: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: absent ? Colors.red.shade600 : null,
+          border: Border.all(color: colors.outline),
+          borderRadius: BorderRadius.circular(6),
         ),
+        child: Text(label,
+            style: absent ? const TextStyle(color: Colors.white) : null),
       ),
     );
   }
 
-  @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  @override
-  void dispose() {
-    speech.cancel();
-    timer?.cancel();
-    super.dispose();
-  }
-
   Future<File> dataFile() async =>
       File('${(await getApplicationDocumentsDirectory()).path}/attendance.json');
+
+  void useClass(int i) {
+    current = i;
+    students = classes[i]['students'] as List<String>;
+    absences = classes[i]['absences'] as Map<String, List<String>>;
+  }
+
+  Map<String, dynamic> readClass(dynamic c, String name) => {
+        'name': c['name'] ?? name,
+        'students': List<String>.from(c['students']),
+        'absences': <String, List<String>>{
+          for (final e in (c['absences'] as Map).entries)
+            e.key as String: List<String>.from(e.value)
+                // Older records had a date only: count them as morning.
+                .map((v) => v.contains('|') ? v : '$v|am').toList(),
+        },
+      };
 
   Future<void> load() async {
     try {
       final data = jsonDecode(await (await dataFile()).readAsString());
       if (!mounted) return;
       setState(() {
-        students = List<String>.from(data['students']);
         holidays = List<String>.from(data['holidays'] ?? []);
-        absences = (data['absences'] as Map).map(
-            (k, v) => MapEntry(k as String, List<String>.from(v)
-                // Older records had a date only: count them as morning.
-                .map((e) => e.contains('|') ? e : '$e|am').toList()));
+        // The old format held a single list: it becomes the first class.
+        final saved = (data['classes'] ?? [data]) as List;
+        classes = [
+          for (var i = 0; i < saved.length; i++)
+            readClass(saved[i], 'القسم ${i + 1}')
+        ];
+        if (classes.isNotEmpty) {
+          useClass(((data['current'] ?? 0) as int).clamp(0, classes.length - 1));
+        }
       });
     } catch (_) {}
   }
 
-  Future<void> save() async => (await dataFile()).writeAsString(
-      jsonEncode(
-      {'students': students, 'absences': absences, 'holidays': holidays}));
+  Future<void> save() async {
+    if (classes.isNotEmpty) {
+      classes[current]['students'] = students;
+      classes[current]['absences'] = absences;
+    }
+    await (await dataFile()).writeAsString(jsonEncode(
+        {'classes': classes, 'current': current, 'holidays': holidays}));
+  }
+
+  Future<String?> askName(String initial) {
+    var value = initial;
+    return showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('اسم القسم'),
+        content: TextFormField(initialValue: initial, onChanged: (v) => value = v),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, value.trim()),
+              child: const Text('حفظ')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> deleteClass() async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        content: Text('حذف ${classes[current]['name']} وكل غياباته؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() {
+      classes.removeAt(current);
+      if (classes.isEmpty) {
+        current = 0;
+        students = [];
+        absences = {};
+      } else {
+        useClass(0);
+      }
+    });
+    await save();
+  }
 
   void say(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> importList() async {
+  Future<void> importList({bool newClass = true}) async {
     try {
       final picked = await FilePicker.platform.pickFiles(
           type: FileType.custom, allowedExtensions: ['xlsx'], withData: true);
@@ -1183,7 +1242,21 @@ class _AttendancePageState extends State<AttendancePage> {
         names.add(name);
       }
       if (names.isEmpty) return say('لم أجد أسماء في الملف');
-      setState(() => students = names);
+      if (!mounted) return;
+      if (newClass || classes.isEmpty) {
+        final title = await askName('القسم ${classes.length + 1}');
+        if (title == null || !mounted) return;
+        setState(() {
+          classes.add({
+            'name': title.isEmpty ? 'القسم ${classes.length + 1}' : title,
+            'students': names,
+            'absences': <String, List<String>>{},
+          });
+          useClass(classes.length - 1);
+        });
+      } else {
+        setState(() => students = names);
+      }
       await save();
     } catch (e) {
       say('تعذر استيراد الملف: $e');
@@ -1378,78 +1451,6 @@ class _AttendancePageState extends State<AttendancePage> {
     );
   }
 
-  void openReport() {
-    final month = picked ?? DateTime.now();
-    final key = shown.substring(0, 7);
-    Navigator.push(context, MaterialPageRoute<void>(
-      builder: (_) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: StatefulBuilder(builder: (context, refresh) {
-          final now = DateTime.now();
-          final length = DateTime(month.year, month.month + 1, 0).day;
-          final workDays = <String>{};
-          for (var day = 1; day <= length; day++) {
-            final d = DateTime(month.year, month.month, day);
-            if (!d.isAfter(now) && isWorkDay(d)) workDays.add(format(d));
-          }
-          int count(String name) => (absences[name] ?? [])
-              .where((e) => workDays.contains(e.split('|').first))
-              .length;
-          String rates(int total, int missed) {
-            if (total == 0) return 'لا توجد أيام عمل';
-            final present = (total - missed) * 100 / total;
-            return 'الحضور: ${present.toStringAsFixed(2)}%   '
-                'الغياب: ${(100 - present).toStringAsFixed(2)}%';
-          }
-          final total = workDays.length * students.length * 2;
-          final missed = students.fold<int>(0, (n, s) => n + count(s));
-          final unfinished = DateTime(month.year, month.month, length).isAfter(now);
-          return Scaffold(
-            appBar: AppBar(title: Text('حصيلة الشهر $key')),
-            body: ListView(padding: const EdgeInsets.all(16), children: [
-              if (unfinished) const Text('الشهر لم ينته: الحساب إلى غاية اليوم.'),
-              Text('أيام العمل: ${workDays.length}\n'
-                  'عدد التلاميذ: ${students.length}\n'
-                  'الحضور الكلي: $total\n'
-                  'عدد الغيابات: $missed\n'
-                  'الحضور الفعلي: ${total - missed}',
-                  style: const TextStyle(fontSize: 16, height: 1.8)),
-              Text(rates(total, missed),
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const Divider(height: 32),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  await addHolidays();
-                  refresh(() {});
-                },
-                icon: const Icon(Icons.event_busy),
-                label: const Text('إضافة أيام عطلة'),
-              ),
-              Wrap(spacing: 6, children: [
-                for (final h in holidays.where((h) => h.startsWith(key)))
-                  InputChip(
-                    label: Text(h),
-                    onDeleted: () {
-                      holidays.remove(h);
-                      save();
-                      refresh(() {});
-                    },
-                  ),
-              ]),
-              const Divider(height: 32),
-              for (final s in students)
-                ListTile(
-                  title: Text(s),
-                  subtitle: Text(
-                      'الغيابات: ${count(s)}\n${rates(workDays.length * 2, count(s))}'),
-                ),
-            ]),
-          );
-        }),
-      ),
-    ));
-  }
-
   // Popup with a month selector: class totals, or hours per student.
   void showMonth({required bool hours}) {
     const names = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية',
@@ -1492,16 +1493,18 @@ class _AttendancePageState extends State<AttendancePage> {
             final total = workDays.length * students.length * 2;
             final missed = students.fold<int>(0, (n, s) => n + missedBy(s).length);
             final rate = total == 0 ? 0.0 : (total - missed) * 100 / total;
-            content = Text(
-              total == 0
-                  ? 'لا توجد أيام عمل في هذا الشهر إلى اليوم.'
-                  : 'الحضور الكلي: $total\n'
-                      'الحضور الفعلي: ${total - missed}\n'
-                      'عدد الغيابات: $missed\n'
-                      'نسبة الحضور: ${rate.toStringAsFixed(2)}%\n'
-                      'نسبة الغياب: ${(100 - rate).toStringAsFixed(2)}%',
-              style: const TextStyle(fontSize: 16, height: 1.9),
-            );
+            Widget line(String text, [Color? color]) => Text(text,
+                style: TextStyle(fontSize: 16, height: 1.9, color: color,
+                    fontWeight: color == null ? null : FontWeight.bold));
+            content = total == 0
+                ? line('لا توجد أيام عمل في هذا الشهر إلى اليوم.')
+                : Column(mainAxisSize: MainAxisSize.min, children: [
+                    line('الحضور الكلي: $total'),
+                    line('عدد الغيابات: $missed'),
+                    line('الحضور الفعلي: ${total - missed}'),
+                    line('نسبة الحضور: ${rate.toStringAsFixed(2)}%', Colors.green),
+                    line('نسبة الغياب: ${(100 - rate).toStringAsFixed(2)}%', Colors.red),
+                  ]);
           }
 
           void move(int step) => refresh(
@@ -1538,6 +1541,17 @@ class _AttendancePageState extends State<AttendancePage> {
       'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
     final start = picked ?? DateTime.now();
     var month = DateTime(start.year, start.month);
+    final zoom = TransformationController();
+    final viewKey = GlobalKey();
+    final tableKey = GlobalKey();
+    // Start at the right edge, where the names are.
+    var placed = false;
+    void place() => WidgetsBinding.instance.addPostFrameCallback((_) {
+          final table = tableKey.currentContext?.size;
+          final view = viewKey.currentContext?.size;
+          if (table == null || view == null) return;
+          zoom.value = Matrix4.identity()..translate(view.width - table.width);
+        });
     Navigator.push(context, MaterialPageRoute<void>(
       builder: (_) => Directionality(
         textDirection: TextDirection.rtl,
@@ -1578,6 +1592,11 @@ class _AttendancePageState extends State<AttendancePage> {
           void move(int step) => refresh(
               () => month = DateTime(month.year, month.month + step));
 
+          if (!placed) {
+            placed = true;
+            place();
+          }
+
           return Scaffold(
             appBar: AppBar(title: Text('${names[month.month - 1]} ${month.year}')),
             body: Column(children: [
@@ -1588,10 +1607,15 @@ class _AttendancePageState extends State<AttendancePage> {
               Text('أيام العمل: $work    أيام بدون عمل: ${length - work}'),
               const Text('✓ حاضر   ص غياب صباحا   م غياب مساءا   ع بدون عمل'),
               Expanded(
-                child: SingleChildScrollView(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: DataTable(
+                child: InteractiveViewer(
+                  key: viewKey,
+                  transformationController: zoom,
+                  constrained: false,
+                  boundaryMargin: const EdgeInsets.all(double.infinity),
+                  minScale: 0.25,
+                  maxScale: 3,
+                  child: DataTable(
+                      key: tableKey,
                       columnSpacing: 4,
                       columns: [
                         const DataColumn(label: Text('التلميذ')),
@@ -1609,7 +1633,6 @@ class _AttendancePageState extends State<AttendancePage> {
                           ]),
                       ],
                     ),
-                  ),
                 ),
               ),
             ]),
@@ -1624,19 +1647,14 @@ class _AttendancePageState extends State<AttendancePage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(title: const Text('تسجيل الغيابات'), actions: [
+        appBar: AppBar(
+            titleSpacing: 0,
+            title: const FittedBox(fit: BoxFit.scaleDown, child: Text('تسجيل الغيابات')),
+            actions: [
           IconButton(
               icon: const Icon(Icons.add),
               tooltip: 'أيام العطل والندوات',
               onPressed: manageDaysOff),
-          IconButton(
-              icon: const Icon(Icons.percent),
-              tooltip: 'حصيلة الشهر',
-              onPressed: students.isEmpty ? null : openReport),
-          IconButton(
-              icon: const Icon(Icons.upload_file),
-              tooltip: 'استيراد قائمة التلاميذ',
-              onPressed: importList),
           IconButton(
               icon: const Icon(Icons.share),
               tooltip: 'تصدير',
@@ -1652,17 +1670,52 @@ class _AttendancePageState extends State<AttendancePage> {
         body: students.isEmpty
             ? Center(
                 child: FilledButton.icon(
-                    onPressed: importList,
-                    icon: const Icon(Icons.upload_file),
+                    onPressed: () => importList(),
+                    icon: const Icon(Icons.group_add),
                     label: const Text('استيراد قائمة التلاميذ')))
             : Column(children: [
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: Column(children: [
-                    OutlinedButton.icon(
-                      onPressed: pickDate,
-                      icon: const Icon(Icons.calendar_month),
-                      label: Text(picked == null ? 'تاريخ اليوم: $shown' : 'تاريخ: $shown'),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: pickDate,
+                          icon: const Icon(Icons.calendar_month),
+                          label: Text(picked == null ? 'اليوم: $shown' : shown),
+                        ),
+                        PopupMenuButton<int>(
+                          onSelected: (v) {
+                            if (v == -1) {
+                              importList();
+                            } else if (v == -2) {
+                              importList(newClass: false);
+                            } else if (v == -3) {
+                              deleteClass();
+                            } else {
+                              setState(() => useClass(v));
+                              save();
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            for (var i = 0; i < classes.length; i++)
+                              CheckedPopupMenuItem(
+                                  value: i,
+                                  checked: i == current,
+                                  child: Text('${classes[i]['name']}')),
+                            const PopupMenuDivider(),
+                            const PopupMenuItem(value: -1, child: Text('إضافة قسم جديد')),
+                            const PopupMenuItem(value: -2, child: Text('تحديث قائمة هذا القسم')),
+                            const PopupMenuItem(value: -3, child: Text('حذف هذا القسم')),
+                          ],
+                          child: Chip(
+                            avatar: const Icon(Icons.group_add),
+                            label: Text('${classes[current]['name']} ▾'),
+                          ),
+                        ),
+                      ],
                     ),
                     Text(heard),
                   ]),
@@ -1692,17 +1745,12 @@ class _AttendancePageState extends State<AttendancePage> {
                       final name = students[i];
                       final total = absences[name]?.length ?? 0;
                       return Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('$name  (مجموع الغيابات: $total)'),
-                            Row(children: [
-                              box(name, 'am', 'صباحا'),
-                              box(name, 'pm', 'مساءا'),
-                            ]),
-                          ],
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                        child: Row(children: [
+                          Expanded(child: Text('$name  ($total)')),
+                          box(name, 'am', 'ص'),
+                          box(name, 'pm', 'م'),
+                        ]),
                       );
                     },
                   ),
