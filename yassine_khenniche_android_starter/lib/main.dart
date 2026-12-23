@@ -294,7 +294,8 @@ const String userGuide = """
 • فوق القائمة: حصيلة الشهر، ورمز الساعة لساعات الغياب (صباح 3، مساء 2).
 
 تنبيهات مهمة
-• صدّر عملك قبل إغلاق التطبيق، لأنه لا يحفظ التعبئة تلقائيًا.
+• يُحفظ عملك تلقائيًا، وتجد ملفاتك في ملفاتي المحفوظة.
+• حذف التطبيق يمسح كل البيانات، فصدّر نسخًا احتياطية.
 • احتفظ بنسخة من الملف الأصلي.
 • راجع النقاط قبل تسليمها، فقد يخطئ التعرف الصوتي.
 """;
@@ -327,8 +328,67 @@ class YassineApp extends StatelessWidget {
           centerTitle: true,
         ),
       ),
-      home: const ExcelHome(),
+      home: const HomePage(),
     ));
+  }
+}
+
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
+
+  Widget card(BuildContext context, String title, IconData icon,
+      List<Color> colors, Widget page) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Material(
+        elevation: 6,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: BoxDecoration(gradient: LinearGradient(colors: colors)),
+          child: InkWell(
+            onTap: () => Navigator.push(
+                context, MaterialPageRoute<void>(builder: (_) => page)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+              child: Row(children: [
+                Icon(icon, color: gold, size: 44),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(color: Colors.white, fontSize: 19,
+                          fontWeight: FontWeight.bold)),
+                ),
+                const Icon(Icons.chevron_left, color: Colors.white70),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('ياسين خنيش',
+            style: TextStyle(fontWeight: FontWeight.bold))),
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(children: [
+              card(context, 'التعبئة الصوتية لملفات Excel', Icons.mic,
+                  const [navy, Color(0xFF1B4B8F)], const ExcelHome()),
+              card(context, 'تسجيل الغيابات', Icons.how_to_reg,
+                  const [Color(0xFF0B4F4A), Color(0xFF168A7E)],
+                  const AttendancePage()),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -357,7 +417,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   int selectedCol = 1;
   int nameColumn = 0;
   int targetColumn = 1;
-  bool verticalMove = true;
+  static bool verticalMove = true;
   bool listening = false;
   bool showTable = true;
   int? nameColumn2;
@@ -366,7 +426,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   final GlobalKey viewKey = GlobalKey();
   final TransformationController tableZoom = TransformationController();
   String recognized = '';
-  String language = 'ar';
+  static String language = 'ar';
   String status = 'استورد ملف Excel للبدء';
   final TextEditingController manualController = TextEditingController();
 
@@ -378,32 +438,171 @@ class _ExcelHomeState extends State<ExcelHome> {
   String cell(int r, int c) =>
       r < rows.length && c < rows[r].length ? rows[r][c] : '';
 
+  // Every imported file is copied into the app and stays until deleted.
+  Timer? saveTimer;
+  String? storedPath;
+  String savedState = '';
+
+  Future<Directory> filesDir() async => Directory(
+          '${(await getApplicationDocumentsDirectory()).path}/files')
+      .create(recursive: true);
+
+  @override
+  void initState() {
+    super.initState();
+    restoreLast();
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    if (storedPath == null) return;
+    saveTimer?.cancel();
+    saveTimer = Timer(const Duration(milliseconds: 500), saveWork);
+  }
+
+  // Writes the filled cells into the app's own copy of the file.
+  void saveWork() {
+    final path = storedPath, original = originalBytes;
+    if (path == null || original == null) return;
+    final state = jsonEncode(sheetRows);
+    if (state == savedState) return;
+    try {
+      final temp = File('$path.tmp');
+      temp.writeAsBytesSync(
+          patchXlsx(original, originalRows, sheetRows), flush: true);
+      temp.renameSync(path);
+      savedState = state;
+    } catch (e) {
+      _message('تعذر الحفظ التلقائي: $e');
+    }
+  }
+
+  Future<void> restoreLast() async {
+    try {
+      final dir = await filesDir();
+      final name = await File('${dir.path}/last.txt').readAsString();
+      final file = File('${dir.path}/$name');
+      if (await file.exists() && workbook == null) await openStored(file);
+    } catch (_) {}
+  }
+
+  Future<void> openStored(File file) async {
+    try {
+      saveTimer?.cancel();
+      saveWork();
+      final bytes = await file.readAsBytes();
+      final book = Excel.decodeBytes(bytes);
+      final names = book.tables.keys.toList();
+      if (names.isEmpty) throw Exception('لا توجد أوراق عمل في الملف');
+      if (!mounted) return;
+      final name = file.uri.pathSegments.last;
+      setState(() {
+        storedPath = null;
+        workbook = book;
+        originalBytes = bytes;
+        sheetRows.clear();
+        originalRows.clear();
+        fileName = name;
+        sheetNames = names;
+        activeSheet = names.first;
+        _loadSheet(names.first);
+        status = 'تم فتح الملف';
+        storedPath = file.path;
+        savedState = jsonEncode(sheetRows);
+      });
+      await File('${file.parent.path}/last.txt').writeAsString(name);
+    } catch (e) {
+      _message('تعذر فتح الملف: $e');
+    }
+  }
+
   Future<void> importExcel() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['xlsx'],
       withData: true,
     );
-    if (result == null || result.files.single.bytes == null) return;
+    final bytes = result?.files.single.bytes;
+    if (bytes == null) return;
     try {
-      final bytes = result.files.single.bytes!;
-      final book = Excel.decodeBytes(bytes);
-      final names = book.tables.keys.toList();
-      if (names.isEmpty) throw Exception('لا توجد أوراق عمل في الملف');
-      setState(() {
-        workbook = book;
-        originalBytes = bytes;
-        sheetRows.clear();
-        originalRows.clear();
-        fileName = result.files.single.name;
-        sheetNames = names;
-        activeSheet = names.first;
-        _loadSheet(names.first);
-        status = 'تم استيراد الملف بنجاح';
-      });
+      Excel.decodeBytes(bytes); // refuse unreadable files
+      final dir = await filesDir();
+      final name = result!.files.single.name;
+      final dot = name.lastIndexOf('.');
+      var file = File('${dir.path}/$name');
+      // A file with the same name never replaces an earlier one.
+      for (var n = 2; await file.exists(); n++) {
+        file = File('${dir.path}/${name.substring(0, dot)} ($n).xlsx');
+      }
+      await file.writeAsBytes(bytes, flush: true);
+      await openStored(file);
     } catch (e) {
       _message('تعذر فتح الملف: $e');
     }
+  }
+
+  Future<void> showSavedFiles() async {
+    final dir = await filesDir();
+    final files = dir.listSync().whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.xlsx')).toList();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => SimpleDialog(
+          title: Text(tx('ملفاتي المحفوظة', 'My saved files')),
+          children: [
+            if (files.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(tx('لا توجد ملفات', 'No files')),
+              ),
+            for (final file in files)
+              ListTile(
+                title: Text(file.uri.pathSegments.last),
+                selected: file.path == storedPath,
+                onTap: () {
+                  Navigator.pop(dialogContext);
+                  openStored(file);
+                },
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete),
+                  onPressed: () async {
+                    final sure = await showDialog<bool>(
+                      context: context,
+                      builder: (d) => AlertDialog(
+                        content: Text('حذف ${file.uri.pathSegments.last}؟'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+                          TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('حذف')),
+                        ],
+                      ),
+                    );
+                    if (sure != true) return;
+                    if (file.path == storedPath) {
+                      saveTimer?.cancel();
+                      setState(() {
+                        storedPath = null;
+                        workbook = null;
+                        originalBytes = null;
+                        sheetRows.clear();
+                        originalRows.clear();
+                        rows = [];
+                        sheetNames = [];
+                        activeSheet = null;
+                        fileName = null;
+                      });
+                    }
+                    await file.delete();
+                    refresh(() => files.remove(file));
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _loadSheet(String name) {
@@ -789,6 +988,8 @@ class _ExcelHomeState extends State<ExcelHome> {
     manualController.dispose();
     tableZoom.dispose();
     tapTimer?.cancel();
+    saveTimer?.cancel();
+    saveWork();
     super.dispose();
   }
 
@@ -804,27 +1005,20 @@ class _ExcelHomeState extends State<ExcelHome> {
         : '—';
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.settings),
-          tooltip: tx('الإعدادات', 'Settings'),
-          onPressed: openSettings,
-        ),
+        leadingWidth: 96,
+        leading: Row(children: [
+          const BackButton(),
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: tx('الإعدادات', 'Settings'),
+            onPressed: openSettings,
+          ),
+        ]),
         title: Column(children: [
           Text(tx('ياسين خنيش', 'Yacine Khenniche'), style: const TextStyle(fontWeight: FontWeight.bold)),
           const Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
         ]),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.how_to_reg),
-            tooltip: 'تسجيل الغيابات',
-            onPressed: () async {
-              await speech.cancel();
-              if (!mounted) return;
-              setState(() => listening = false);
-              await Navigator.push(context, MaterialPageRoute<void>(
-                  builder: (_) => const AttendancePage()));
-            },
-          ),
         ],
       ),
       body: ListView(
@@ -851,6 +1045,11 @@ class _ExcelHomeState extends State<ExcelHome> {
             onPressed: importExcel,
             icon: const Icon(Icons.upload_file),
             label: Text(tx('استيراد ملف Excel', 'Import Excel file')),
+          ),
+          OutlinedButton.icon(
+            onPressed: showSavedFiles,
+            icon: const Icon(Icons.folder),
+            label: Text(tx('ملفاتي المحفوظة', 'My saved files')),
           ),
           if (workbook != null) ...[
             const SizedBox(height: 12),
@@ -1155,12 +1354,12 @@ class _AttendancePageState extends State<AttendancePage> {
         {'classes': classes, 'current': current, 'holidays': holidays}));
   }
 
-  Future<String?> askName(String initial) {
+  Future<String?> askName(String initial, [String label = 'اسم القسم']) {
     var value = initial;
     return showDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('اسم القسم'),
+        title: Text(label),
         content: TextFormField(initialValue: initial, onChanged: (v) => value = v),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
@@ -1170,6 +1369,45 @@ class _AttendancePageState extends State<AttendancePage> {
         ],
       ),
     );
+  }
+
+  Future<void> addStudent() async {
+    final name = await askName('', 'اسم التلميذ ولقبه');
+    if (name == null || name.isEmpty || !mounted) return;
+    if (students.contains(name)) return say('هذا الاسم موجود في القائمة');
+    setState(() => students.add(name));
+    await save();
+  }
+
+  Future<void> removeStudent() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (d) => SimpleDialog(
+        title: const Text('اختر الاسم الذي تريد حذفه'),
+        children: [
+          for (final s in students)
+            SimpleDialogOption(
+                onPressed: () => Navigator.pop(d, s), child: Text(s)),
+        ],
+      ),
+    );
+    if (name == null || !mounted) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        content: Text('حذف $name مع غياباته؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() {
+      students.remove(name);
+      absences.remove(name);
+    });
+    await save();
   }
 
   Future<void> deleteClass() async {
@@ -1660,14 +1898,14 @@ class _AttendancePageState extends State<AttendancePage> {
               tooltip: 'تصدير',
               onPressed: students.isEmpty ? null : exportList),
         ]),
-        floatingActionButton: students.isEmpty
+        floatingActionButton: classes.isEmpty
             ? null
             : FloatingActionButton.extended(
                 onPressed: listen,
                 icon: Icon(listening ? Icons.stop : Icons.mic),
                 label: Text(listening ? 'إيقاف' : 'سجل بالصوت'),
               ),
-        body: students.isEmpty
+        body: classes.isEmpty
             ? Center(
                 child: FilledButton.icon(
                     onPressed: () => importList(),
@@ -1694,6 +1932,10 @@ class _AttendancePageState extends State<AttendancePage> {
                               importList(newClass: false);
                             } else if (v == -3) {
                               deleteClass();
+                            } else if (v == -4) {
+                              addStudent();
+                            } else if (v == -5) {
+                              removeStudent();
                             } else {
                               setState(() => useClass(v));
                               save();
@@ -1707,6 +1949,8 @@ class _AttendancePageState extends State<AttendancePage> {
                                   child: Text('${classes[i]['name']}')),
                             const PopupMenuDivider(),
                             const PopupMenuItem(value: -1, child: Text('إضافة قسم جديد')),
+                            const PopupMenuItem(value: -4, child: Text('إضافة اسم إلى القائمة')),
+                            const PopupMenuItem(value: -5, child: Text('حذف اسم من القائمة')),
                             const PopupMenuItem(value: -2, child: Text('تحديث قائمة هذا القسم')),
                             const PopupMenuItem(value: -3, child: Text('حذف هذا القسم')),
                           ],
