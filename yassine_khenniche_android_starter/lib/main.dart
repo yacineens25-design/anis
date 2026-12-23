@@ -8,9 +8,18 @@ import 'package:excel/excel.dart' hide Border, BorderStyle;
 import 'package:xml/xml.dart' as x;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+
+Map<String, dynamic> mail = {'email': '', 'auto': false, 'sent': ''};
+
+Future<File> _mailFile() async =>
+    File('${(await getApplicationDocumentsDirectory()).path}/mail.json');
+
+Future<void> saveMail() async =>
+    (await _mailFile()).writeAsString(jsonEncode(mail), flush: true);
 
 String appPin = ''; // empty: no code
 
@@ -128,6 +137,10 @@ Future<void> main() async {
   } catch (_) {}
   try {
     appPin = await (await _pinFile()).readAsString();
+  } catch (_) {}
+  try {
+    mail = jsonDecode(await (await _mailFile()).readAsString())
+        as Map<String, dynamic>;
   } catch (_) {}
   runApp(const YassineApp());
 }
@@ -490,6 +503,43 @@ void openSettings(BuildContext context) {
                   onChanged: setDarkMode,
                 ),
                 ListTile(
+                  leading: const Icon(Icons.email),
+                  title: const Text('البريد الإلكتروني للتقارير (اختياري)',
+                      textDirection: TextDirection.rtl),
+                  subtitle: Text('${mail['email']}'),
+                  onTap: () async {
+                    var value = '${mail['email']}';
+                    final result = await showDialog<String>(
+                      context: context,
+                      builder: (d) => AlertDialog(
+                        content: TextFormField(
+                          initialValue: value,
+                          keyboardType: TextInputType.emailAddress,
+                          onChanged: (v) => value = v,
+                        ),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+                          FilledButton(onPressed: () => Navigator.pop(d, value.trim()), child: const Text('حفظ')),
+                        ],
+                      ),
+                    );
+                    if (result == null) return;
+                    mail['email'] = result;
+                    await saveMail();
+                    refresh(() {});
+                  },
+                ),
+                SwitchListTile(
+                  title: const Text('اقتراح الإرسال تلقائيا آخر الشهر',
+                      textDirection: TextDirection.rtl),
+                  value: mail['auto'] == true,
+                  onChanged: (v) {
+                    mail['auto'] = v;
+                    saveMail();
+                    refresh(() {});
+                  },
+                ),
+                ListTile(
                   leading: const Icon(Icons.lock),
                   title: const Text('تعيين أو تغيير رمز القفل (اختياري)',
                       textDirection: TextDirection.rtl),
@@ -620,15 +670,18 @@ class HomePage extends StatelessWidget {
         ])),
         body: SingleChildScrollView(
           child: Column(children: [
-            const SchoolBanner(flush: true),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: SchoolBanner(),
+            ),
             Padding(
               padding: const EdgeInsets.all(20),
               child: Column(children: [
-              card(context, 'التعبئة الصوتية لملفات Excel', Icons.mic,
-                  const [navy, Color(0xFF1B4B8F)], const ExcelHome()),
               card(context, 'تسجيل الغيابات', Icons.how_to_reg,
                   const [Color(0xFF0B4F4A), Color(0xFF168A7E)],
                   const AttendancePage()),
+              card(context, 'التعبئة الصوتية لملفات Excel', Icons.mic,
+                  const [navy, Color(0xFF1B4B8F)], const ExcelHome()),
               ]),
             ),
           ]),
@@ -1463,7 +1516,9 @@ class _AttendancePageState extends State<AttendancePage> {
   @override
   void initState() {
     super.initState();
-    load();
+    load().then((_) {
+      if (mounted) remindReport();
+    });
   }
 
   @override
@@ -1510,6 +1565,34 @@ class _AttendancePageState extends State<AttendancePage> {
         }
       });
     } catch (_) {}
+  }
+
+  // On the last day of the month, or in the first week of the next one.
+  Future<void> remindReport() async {
+    if (mail['auto'] != true || '${mail['email']}'.isEmpty || classes.isEmpty) {
+      return;
+    }
+    final now = DateTime.now();
+    final last = now.day == DateTime(now.year, now.month + 1, 0).day;
+    if (!last && now.day > 7) return;
+    final month = format(last ? now : DateTime(now.year, now.month, 0))
+        .substring(0, 7);
+    final key = '$month/${classes[current]['name']}';
+    if ('${mail['sent']}'.split(';').contains(key)) return;
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        content: Text('إرسال تقرير شهر $month إلى ${mail['email']}؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('لاحقا')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('إرسال')),
+        ],
+      ),
+    );
+    if (send != true || !mounted) return;
+    await exportList(month: month);
+    mail['sent'] = '${mail['sent']};$key';
+    await saveMail();
   }
 
   Future<void> save() async {
@@ -1613,7 +1696,15 @@ class _AttendancePageState extends State<AttendancePage> {
           type: FileType.custom, allowedExtensions: ['xlsx'], withData: true);
       final bytes = picked?.files.single.bytes;
       if (bytes == null) return;
-      final table = Excel.decodeBytes(bytes).tables.values.first;
+      final book = Excel.decodeBytes(bytes);
+      final table = book.tables.values.first;
+      final restoredDays = <String>[
+        for (final row in book.tables['العطل']?.rows ?? [])
+          if (row.isNotEmpty &&
+              RegExp(r'^\d{4}-\d{2}-\d{2}$')
+                  .hasMatch('${row.first?.value ?? ''}'))
+            '${row.first!.value}'
+      ];
       final rows = table.rows
           .map((r) => r.map((c) => c?.value?.toString().trim() ?? '').toList())
           .toList();
@@ -1636,6 +1727,18 @@ class _AttendancePageState extends State<AttendancePage> {
           }
         }
       }
+      // A file exported by this app has date columns: read the absences back.
+      final dateTitle = RegExp(r'^(\d{4}-\d{2}-\d{2}) (صباحا|مساءا)$');
+      final dated = <int, String>{};
+      if (rows.isNotEmpty && rows.first.isNotEmpty && rows.first.first == 'التلميذ') {
+        header = 0;
+        columns = [0];
+        for (var c = 1; c < rows.first.length; c++) {
+          final m = dateTitle.firstMatch(rows.first[c]);
+          if (m != null) dated[c] = '${m[1]}|${m[2] == 'صباحا' ? 'am' : 'pm'}';
+        }
+      }
+      final found = <String, List<String>>{};
       final names = <String>[];
       for (var r = header + 1; r < rows.length; r++) {
         var name = columns
@@ -1645,9 +1748,15 @@ class _AttendancePageState extends State<AttendancePage> {
         if (name.isEmpty) continue;
         if (names.contains(name)) name = '$name (${names.length + 1})';
         names.add(name);
+        final days = [
+          for (final e in dated.entries)
+            if (e.key < rows[r].length && rows[r][e.key] == 'غائب') e.value
+        ];
+        if (days.isNotEmpty) found[name] = days;
       }
       if (names.isEmpty) return say('لم أجد أسماء في الملف');
       if (!mounted) return;
+      holidays = {...holidays, ...restoredDays}.toList()..sort();
       if (newClass || classes.isEmpty) {
         final title = await askName('القسم ${classes.length + 1}');
         if (title == null || !mounted) return;
@@ -1655,12 +1764,17 @@ class _AttendancePageState extends State<AttendancePage> {
           classes.add({
             'name': title.isEmpty ? 'القسم ${classes.length + 1}' : title,
             'students': names,
-            'absences': <String, List<String>>{},
+            'absences': found,
           });
           useClass(classes.length - 1);
         });
       } else {
-        setState(() => students = names);
+        setState(() {
+          students = names;
+          for (final e in found.entries) {
+            absences[e.key] = {...?absences[e.key], ...e.value}.toList();
+          }
+        });
       }
       await save();
     } catch (e) {
@@ -1738,9 +1852,10 @@ class _AttendancePageState extends State<AttendancePage> {
     );
   }
 
-  Future<void> exportList() async {
+  Future<void> exportList({String? month}) async {
     final dates = absences.values
         .expand((d) => d.map((e) => e.split('|').first))
+        .where((d) => month == null || d.startsWith(month))
         .toSet()
         .toList()
       ..sort();
@@ -1756,7 +1871,9 @@ class _AttendancePageState extends State<AttendancePage> {
       TextCellValue('مجموع الغيابات'),
     ]);
     for (final name in students) {
-      final days = absences[name] ?? [];
+      final days = (absences[name] ?? [])
+          .where((e) => month == null || e.startsWith(month))
+          .toList();
       sheet.appendRow([
         TextCellValue(name),
         for (final d in dates)
@@ -1765,9 +1882,59 @@ class _AttendancePageState extends State<AttendancePage> {
         IntCellValue(days.length),
       ]);
     }
-    final file = File('${(await getTemporaryDirectory()).path}/غيابات_$today.xlsx');
+    var summary = '';
+    if (month != null) {
+      final year = int.parse(month.substring(0, 4));
+      final number = int.parse(month.substring(5, 7));
+      final work = <String>{};
+      for (var day = 1; day <= DateTime(year, number + 1, 0).day; day++) {
+        final d = DateTime(year, number, day);
+        if (!d.isAfter(DateTime.now()) && isWorkDay(d)) work.add(format(d));
+      }
+      final total = work.length * students.length * 2;
+      var missed = 0;
+      for (final name in students) {
+        missed += (absences[name] ?? [])
+            .where((e) => work.contains(e.split('|').first))
+            .length;
+      }
+      final rate = total == 0 ? 0.0 : (total - missed) * 100 / total;
+      final lines = [
+        ['الحضور الكلي', '$total'],
+        ['عدد الغيابات', '$missed'],
+        ['الحضور الفعلي', '${total - missed}'],
+        ['نسبة الحضور', '${rate.toStringAsFixed(2)}%'],
+        ['نسبة الغياب', total == 0 ? '0%' : '${(100 - rate).toStringAsFixed(2)}%'],
+      ];
+      final report = book['الحصيلة'];
+      report.isRTL = true;
+      for (final line in lines) {
+        report.appendRow([TextCellValue(line[0]), TextCellValue(line[1])]);
+      }
+      summary = lines.map((l) => '${l[0]}: ${l[1]}').join('\n');
+    }
+    final daysOff =
+        holidays.where((h) => month == null || h.startsWith(month)).toList();
+    if (daysOff.isNotEmpty) {
+      final off = book['العطل'];
+      off.isRTL = true;
+      off.appendRow([TextCellValue('أيام العطل والندوات')]);
+      for (final h in daysOff) {
+        off.appendRow([TextCellValue(h)]);
+      }
+    }
+    final file = File(
+        '${(await getTemporaryDirectory()).path}/غيابات_${month ?? today}.xlsx');
     await file.writeAsBytes(book.encode()!);
-    await Share.shareXFiles([XFile(file.path)]);
+    if (month == null) {
+      await Share.shareXFiles([XFile(file.path)]);
+    } else {
+      // The share sheet has no recipient field, so the address is copied.
+      await Clipboard.setData(ClipboardData(text: '${mail['email']}'));
+      say('نسخنا البريد: الصقه في خانة المرسل إليه');
+      await Share.shareXFiles([XFile(file.path)],
+          subject: 'غيابات ${classes[current]['name']} $month', text: summary);
+    }
   }
 
   // Fixed Algerian national holidays; other days off are added by the user.
@@ -2063,7 +2230,7 @@ class _AttendancePageState extends State<AttendancePage> {
           IconButton(
               icon: const Icon(Icons.share),
               tooltip: 'تصدير',
-              onPressed: students.isEmpty ? null : exportList),
+              onPressed: students.isEmpty ? null : () => exportList()),
         ]),
         floatingActionButton: classes.isEmpty
             ? null
@@ -2141,6 +2308,17 @@ class _AttendancePageState extends State<AttendancePage> {
                     onPressed: () => showMonth(hours: false),
                     icon: const Icon(Icons.bar_chart),
                     label: const Text('حصيلة الشهر'),
+                  ),
+                  IconButton.filledTonal(
+                    onPressed: () {
+                      if ('${mail['email']}'.isEmpty) {
+                        say('أضف البريد من الإعدادات أولا');
+                      } else {
+                        exportList(month: shown.substring(0, 7));
+                      }
+                    },
+                    icon: const Icon(Icons.email),
+                    tooltip: 'إرسال تقرير الشهر',
                   ),
                   IconButton.filledTonal(
                     onPressed: () => showMonth(hours: true),
