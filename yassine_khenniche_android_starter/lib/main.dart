@@ -13,6 +13,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'notes.dart';
+import 'scan.dart';
 
 final ValueNotifier<int> hijriOffset = ValueNotifier<int>(0);
 
@@ -366,7 +367,8 @@ List<int> patchXlsx(List<int> original,
 
 const String userGuide = """
 الصفحة الرئيسية
-• ثلاثة أقسام: تسجيل الغيابات، التعبئة الصوتية، الملاحظات.
+• أربعة أقسام: الغيابات، التعبئة الصوتية، الملاحظات، المسح الضوئي.
+• المسح الضوئي: أضف مفتاح Gemini، استورد الجدول، صور الورقة، ثم راجع القيم.
 • رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
 
 تسجيل الغيابات
@@ -386,7 +388,7 @@ const String userGuide = """
 الملاحظات
 • اكتب يدويا أو بالصوت، واضغط على الملاحظة لتعديلها.
 • فعّل ذكرني واختر اليوم والساعة. قد يتأخر الإشعار بضع دقائق.
-• زر قائمة التلاميذ: اضغط مطولا على المربع لاختيار × أو + أو =، أو ضغطة للكتابة.
+• زر قائمة التلاميذ: اضغط مطولا على المربع لاختيار - أو + أو =، أو ضغطة للكتابة.
 
 الإعدادات
 • الوضع المظلم، تصحيح التاريخ الهجري، رمز القفل (لا يمكن استرجاعه).
@@ -430,7 +432,8 @@ class YassineApp extends StatelessWidget {
 }
 
 class SchoolBanner extends StatelessWidget {
-  const SchoolBanner({super.key, this.language = 'ar', this.flush = false});
+  const SchoolBanner({super.key, this.language = 'ar', this.flush = false, this.compact = false});
+  final bool compact;
   final bool flush;
   final String language;
 
@@ -440,15 +443,15 @@ class SchoolBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(compact ? 8 : 18),
       decoration: BoxDecoration(
           color: navy,
           borderRadius: flush
               ? const BorderRadius.vertical(bottom: Radius.circular(24))
               : BorderRadius.circular(20)),
       child: Column(children: [
-        const Icon(Icons.school, color: gold, size: 38),
-        const SizedBox(height: 8),
+        Icon(Icons.school, color: gold, size: compact ? 24 : 38),
+        SizedBox(height: compact ? 2 : 8),
         Text(tx('التعبئة الصوتية لملفات Excel', 'Voice-assisted Excel Entry'),
             textAlign: TextAlign.center,
             textDirection: language == 'en' ? TextDirection.ltr : TextDirection.rtl,
@@ -656,7 +659,7 @@ class HomePage extends StatelessWidget {
   Widget card(BuildContext context, String title, IconData icon,
       List<Color> colors, Widget page) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Material(
         elevation: 6,
         borderRadius: BorderRadius.circular(24),
@@ -667,9 +670,9 @@ class HomePage extends StatelessWidget {
             onTap: () => Navigator.push(
                 context, MaterialPageRoute<void>(builder: (_) => page)),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
               child: Row(children: [
-                Icon(icon, color: gold, size: 44),
+                Icon(icon, color: gold, size: 34),
                 const SizedBox(width: 18),
                 Expanded(
                   child: Text(title,
@@ -711,7 +714,7 @@ class HomePage extends StatelessWidget {
           child: Column(children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(8, 8, 8, 0),
-              child: SchoolBanner(),
+              child: SchoolBanner(compact: true),
             ),
             Padding(
               padding: const EdgeInsets.all(20),
@@ -724,6 +727,9 @@ class HomePage extends StatelessWidget {
               card(context, 'الملاحظات', Icons.edit_note,
                   const [Color(0xFF6B2D5C), Color(0xFFA34A86)],
                   const NotesPage()),
+              card(context, 'تعبئة جداول Excel بالمسح الضوئي', Icons.scanner,
+                  const [Color(0xFF9A4A00), Color(0xFFE07B1A)],
+                  const ScanPage()),
               ]),
             ),
           ]),
