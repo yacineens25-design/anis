@@ -386,6 +386,7 @@ const String userGuide = """
 الملاحظات
 • اكتب يدويا أو بالصوت، واضغط على الملاحظة لتعديلها.
 • فعّل ذكرني واختر اليوم والساعة. قد يتأخر الإشعار بضع دقائق.
+• زر قائمة التلاميذ: اضغط مطولا على المربع لاختيار × أو + أو =، أو ضغطة للكتابة.
 
 الإعدادات
 • الوضع المظلم، تصحيح التاريخ الهجري، رمز القفل (لا يمكن استرجاعه).
@@ -482,33 +483,6 @@ void openSettings(BuildContext context) {
                   onChanged: setDarkMode,
                 ),
                 ListTile(
-                  leading: const Icon(Icons.date_range),
-                  title: const Text('تصحيح التاريخ الهجري',
-                      textDirection: TextDirection.rtl),
-                  subtitle: Text(const DateFooter().text(DateTime.now()),
-                      textDirection: TextDirection.rtl),
-                ),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  IconButton(
-                      icon: const Icon(Icons.remove_circle),
-                      onPressed: () async {
-                        await setHijri(hijriOffset.value - 1);
-                        refresh(() {});
-                      }),
-                  TextButton(
-                      onPressed: () async {
-                        await setHijri(0);
-                        refresh(() {});
-                      },
-                      child: Text('${hijriOffset.value}  (إعادة ضبط)')),
-                  IconButton(
-                      icon: const Icon(Icons.add_circle),
-                      onPressed: () async {
-                        await setHijri(hijriOffset.value + 1);
-                        refresh(() {});
-                      }),
-                ]),
-                ListTile(
                   leading: const Icon(Icons.lock),
                   title: const Text('تعيين أو تغيير رمز القفل (اختياري)',
                       textDirection: TextDirection.rtl),
@@ -573,6 +547,16 @@ void openSettings(BuildContext context) {
                     refresh(() {});
                   },
                 ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.brightness_3),
+                  title: const Text('التاريخ الهجري',
+                      textDirection: TextDirection.rtl),
+                  onTap: () async {
+                    await editHijri(context);
+                    refresh(() {});
+                  },
+                ),
               ],
             ),
           ),
@@ -625,6 +609,44 @@ class DateFooter extends StatelessWidget {
         ),
       )),
     );
+  }
+}
+
+// Shows the full date; the correction is kept only after "موافق".
+Future<void> editHijri(BuildContext context) async {
+  final old = hijriOffset.value;
+  var value = old;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (d) => StatefulBuilder(builder: (context, refresh) {
+      void step(int n) => refresh(() {
+            value = (value + n).clamp(-3, 3);
+            hijriOffset.value = value;
+          });
+      return AlertDialog(
+        title: const Text('التاريخ', textAlign: TextAlign.center),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(const DateFooter().text(DateTime.now()),
+              textAlign: TextAlign.center,
+              textDirection: TextDirection.rtl,
+              style: const TextStyle(fontSize: 17, height: 1.8)),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            IconButton(icon: const Icon(Icons.remove_circle), onPressed: () => step(-1)),
+            Text('$value'),
+            IconButton(icon: const Icon(Icons.add_circle), onPressed: () => step(1)),
+          ]),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('موافق')),
+        ],
+      );
+    }),
+  );
+  if (ok == true) {
+    await setHijri(value);
+  } else {
+    hijriOffset.value = old;
   }
 }
 
