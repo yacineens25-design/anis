@@ -6,7 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
-const signs = {'×': Colors.red, '+': Colors.green, '=': Colors.amber};
+const signs = {'-': Colors.red, '+': Colors.green, '=': Colors.amber};
 
 class StudentNotesPage extends StatefulWidget {
   const StudentNotesPage({super.key});
@@ -42,6 +42,12 @@ class _StudentNotesState extends State<StudentNotesPage> {
             Map<String, dynamic>.from(c as Map)
         ];
         current = data['current'] as int;
+        // Older marks used a cross: show them as a minus.
+        for (final c in classes) {
+          for (final days in (c['marks'] as Map).values) {
+            (days as Map).updateAll((k, v) => v == '×' ? '-' : v);
+          }
+        }
       });
     } catch (_) {}
   }
