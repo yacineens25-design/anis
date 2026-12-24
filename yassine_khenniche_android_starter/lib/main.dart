@@ -12,6 +12,18 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import 'notes.dart';
+
+final ValueNotifier<int> hijriOffset = ValueNotifier<int>(0);
+
+Future<File> _hijriFile() async =>
+    File('${(await getApplicationDocumentsDirectory()).path}/hijri.txt');
+
+Future<void> setHijri(int value) async {
+  hijriOffset.value = value.clamp(-3, 3);
+  await (await _hijriFile()).writeAsString('${hijriOffset.value}');
+}
+
 String appPin = ''; // empty: no code
 
 Future<File> _pinFile() async =>
@@ -128,6 +140,9 @@ Future<void> main() async {
   } catch (_) {}
   try {
     appPin = await (await _pinFile()).readAsString();
+  } catch (_) {}
+  try {
+    hijriOffset.value = int.parse(await (await _hijriFile()).readAsString());
   } catch (_) {}
   runApp(const YassineApp());
 }
@@ -350,58 +365,35 @@ List<int> patchXlsx(List<int> original,
 }
 
 const String userGuide = """
-1. قبل البدء
-• اسمح للتطبيق باستعمال الميكروفون.
-• تأكد من تفعيل تطبيق Google، ويُفضّل الاتصال بالإنترنت.
+الصفحة الرئيسية
+• ثلاثة أقسام: تسجيل الغيابات، التعبئة الصوتية، الملاحظات.
+• رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
 
-2. استيراد الملف
-• اضغط زر استيراد Excel واختر ملفًا بصيغة xlsx.
-• إذا كان فيه عدة أوراق، فاختر الورقة المطلوبة.
+تسجيل الغيابات
+• استورد قائمة التلاميذ، وأضف الأقسام أو الأسماء من زر القسم.
+• ضغطتان على ص أو م لتسجيل الغياب، و4 ضغطات لحذفه.
+• بالصوت: محمد أحمد غائب صباحا.
+• اضغط على التاريخ لعرض يوم سابق.
+• إظهار الشهر، وحصيلة الشهر، ورمز الساعة لساعات الغياب.
+• رمز + لأيام العطل والندوات، وزر المشاركة لتصدير الملف.
 
-3. تحديد الأعمدة
-• اختر عمود الاسم، وعمود اللقب (أو بدون).
-• اختر خانة بداية التعبئة.
-• أو اضغط مطولًا على خانة في الجدول.
+التعبئة الصوتية لملفات Excel
+• استورد الملف. يُحفظ عملك في ملفاتي المحفوظة.
+• اختر الاسم واللقب وخانة البداية، أو اضغط مطولا على خانة.
+• ضغطتان لعرض النص، و3 ضغطات للتصحيح، وإصبعان للتكبير.
+• صدّر الملف بعد التعبئة.
 
-4. التعبئة بالصوت
-• تأكد من اسم التلميذ الحالي.
-• اضغط ابدأ الاستماع، وانطق العدد أو الكلمة.
-• راجع ما كُتب، ثم اعتمد القيمة.
-• الأعداد تُكتب بالأرقام: اثنا عشر ونصف = 12.5
+الملاحظات
+• اكتب يدويا أو بالصوت، واضغط على الملاحظة لتعديلها.
+• فعّل ذكرني واختر اليوم والساعة. قد يتأخر الإشعار بضع دقائق.
 
-5. الإدخال اليدوي
-• اكتب القيمة، ثم اضغط حفظ الإدخال اليدوي.
+الإعدادات
+• الوضع المظلم، تصحيح التاريخ الهجري، رمز القفل (لا يمكن استرجاعه).
+• اتجاه التعبئة واللغة.
 
-6. التعامل مع الجدول
-• الضغط المطول على الخانة يسمح لك بتحديد خانة بداية التعبئة أو خانة اللقب أو خانة الاسم.
-• ضغطتان: عرض النص كاملًا.
-• 3 ضغطات: تصحيح الخانة.
-• إصبعان: تكبير وتصغير الجدول.
-
-7. الإعدادات
-• الوضع المظلم.
-• رمز قفل اختياري من 4 أرقام. لا يمكن استرجاعه إذا نسيته.
-• اتجاه التعبئة: عمودي أو أفقي.
-• اللغة: العربية، الفرنسية، الإنجليزية.
-
-8. التصدير
-• اضغط تصدير ملف Excel، ثم احفظه أو شاركه.
-
-9. تسجيل الغيابات
-• اضغط زر الغيابات في أعلى الشاشة، ثم استورد قائمة التلاميذ.
-• اضغط سجل بالصوت وقل: محمد أحمد غائب صباحا (أو مساء).
-• يدويًا: ضغطتان لتسجيل الغياب، و4 ضغطات لحذفه.
-• اضغط على التاريخ لعرض غيابات يوم سابق.
-• رمز + يضيف أيام العطل والندوات.
-• زر القسم بجانب التاريخ: إضافة قسم أو التبديل بين الأقسام.
-• فوق القائمة: حصيلة الشهر، ورمز الساعة لساعات الغياب (صباح 3، مساء 2).
-
-تنبيهات مهمة
-• يُحفظ عملك تلقائيًا، وتجد ملفاتك في ملفاتي المحفوظة.
-• حذف التطبيق يمسح كل البيانات، فصدّر نسخًا احتياطية.
-• احتفظ بنسخة من الملف الأصلي.
-• راجع النقاط قبل تسليمها، فقد يخطئ التعرف الصوتي.
+تنبيه: حذف التطبيق يمسح كل البيانات، فصدّر ملفاتك.
 """;
+
 
 class YassineApp extends StatelessWidget {
   const YassineApp({super.key});
@@ -490,6 +482,33 @@ void openSettings(BuildContext context) {
                   onChanged: setDarkMode,
                 ),
                 ListTile(
+                  leading: const Icon(Icons.date_range),
+                  title: const Text('تصحيح التاريخ الهجري',
+                      textDirection: TextDirection.rtl),
+                  subtitle: Text(const DateFooter().text(DateTime.now()),
+                      textDirection: TextDirection.rtl),
+                ),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  IconButton(
+                      icon: const Icon(Icons.remove_circle),
+                      onPressed: () async {
+                        await setHijri(hijriOffset.value - 1);
+                        refresh(() {});
+                      }),
+                  TextButton(
+                      onPressed: () async {
+                        await setHijri(0);
+                        refresh(() {});
+                      },
+                      child: Text('${hijriOffset.value}  (إعادة ضبط)')),
+                  IconButton(
+                      icon: const Icon(Icons.add_circle),
+                      onPressed: () async {
+                        await setHijri(hijriOffset.value + 1);
+                        refresh(() {});
+                      }),
+                ]),
+                ListTile(
                   leading: const Icon(Icons.lock),
                   title: const Text('تعيين أو تغيير رمز القفل (اختياري)',
                       textDirection: TextDirection.rtl),
@@ -573,7 +592,8 @@ class DateFooter extends StatelessWidget {
     const months = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية',
       'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
     final julian = DateTime.utc(now.year, now.month, now.day)
-            .difference(DateTime.utc(1970, 1, 1)).inDays + 2440588;
+            .difference(DateTime.utc(1970, 1, 1)).inDays + 2440588 +
+        hijriOffset.value;
     var l = julian - 1948440 + 10632;
     final n = (l - 1) ~/ 10631;
     l = l - 10631 * n + 354;
@@ -593,7 +613,9 @@ class DateFooter extends StatelessWidget {
     // Checks the phone's clock again every minute.
     return StreamBuilder<int>(
       stream: Stream<int>.periodic(const Duration(minutes: 1), (i) => i),
-      builder: (context, _) => SafeArea(
+      builder: (context, _) => ValueListenableBuilder<int>(
+        valueListenable: hijriOffset,
+        builder: (context, _, __) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: Text(text(DateTime.now()),
@@ -601,7 +623,7 @@ class DateFooter extends StatelessWidget {
               textDirection: TextDirection.rtl,
               style: const TextStyle(fontSize: 11)),
         ),
-      ),
+      )),
     );
   }
 }
@@ -677,6 +699,9 @@ class HomePage extends StatelessWidget {
                   const AttendancePage()),
               card(context, 'التعبئة الصوتية لملفات Excel', Icons.mic,
                   const [navy, Color(0xFF1B4B8F)], const ExcelHome()),
+              card(context, 'الملاحظات', Icons.edit_note,
+                  const [Color(0xFF6B2D5C), Color(0xFFA34A86)],
+                  const NotesPage()),
               ]),
             ),
           ]),
