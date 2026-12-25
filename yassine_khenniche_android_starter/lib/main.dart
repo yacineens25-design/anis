@@ -13,7 +13,6 @@ import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'notes.dart';
-import 'scan.dart';
 
 final ValueNotifier<int> hijriOffset = ValueNotifier<int>(0);
 
@@ -367,8 +366,7 @@ List<int> patchXlsx(List<int> original,
 
 const String userGuide = """
 الصفحة الرئيسية
-• أربعة أقسام: الغيابات، التعبئة الصوتية، الملاحظات، المسح الضوئي.
-• المسح الضوئي: أضف مفتاح Gemini، استورد الجدول، صور الورقة، ثم راجع القيم.
+• ثلاثة أقسام: تسجيل الغيابات، التعبئة الصوتية، الملاحظات.
 • رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
 
 تسجيل الغيابات
@@ -727,9 +725,6 @@ class HomePage extends StatelessWidget {
               card(context, 'الملاحظات', Icons.edit_note,
                   const [Color(0xFF6B2D5C), Color(0xFFA34A86)],
                   const NotesPage()),
-              card(context, 'تعبئة جداول Excel بالمسح الضوئي', Icons.scanner,
-                  const [Color(0xFF9A4A00), Color(0xFFE07B1A)],
-                  const ScanPage()),
               ]),
             ),
           ]),
