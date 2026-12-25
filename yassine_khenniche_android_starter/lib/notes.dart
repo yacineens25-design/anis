@@ -53,10 +53,22 @@ class _NotesPageState extends State<NotesPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Future<void> prepare() => _alerts.initialize(const InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+
+  // A failed cancel must not stop the new reminder from being set.
+  Future<void> cancelReminder(int id) async {
+    try {
+      await prepare();
+      await _alerts.cancel(id);
+    } catch (e) {
+      say('تعذر إلغاء التذكير القديم: $e');
+    }
+  }
+
   Future<bool> schedule(int id, String text, DateTime when) async {
     try {
-      await _alerts.initialize(const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+      await prepare();
       final allowed = await _alerts
           .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>()
@@ -74,7 +86,7 @@ class _NotesPageState extends State<NotesPage> {
           android: AndroidNotificationDetails('notes', 'تذكير الملاحظات',
               importance: Importance.max, priority: Priority.high),
         ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
@@ -185,13 +197,13 @@ class _NotesPageState extends State<NotesPage> {
       }
     });
     await save();
-    if (note?['remind'] != null) await _alerts.cancel(id);
+    if (note?['remind'] != null) await cancelReminder(id);
     final time = when;
     if (time != null) {
       if (!time.isAfter(DateTime.now())) {
         say('وقت التذكير قد مضى');
       } else if (await schedule(id, value, time)) {
-        say('تم ضبط التذكير');
+        say('تم ضبط التذكير: ${time.toString().substring(0, 16)}');
       }
     }
   }
@@ -199,7 +211,7 @@ class _NotesPageState extends State<NotesPage> {
   Future<void> remove(Map<String, dynamic> note) async {
     setState(() => notes.remove(note));
     await save();
-    if (note['remind'] != null) await _alerts.cancel(note['id'] as int);
+    if (note['remind'] != null) await cancelReminder(note['id'] as int);
   }
 
   @override
