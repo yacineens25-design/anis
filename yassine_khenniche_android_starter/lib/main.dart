@@ -386,7 +386,7 @@ const String userGuide = """
 الملاحظات
 • اكتب يدويا أو بالصوت، واضغط على الملاحظة لتعديلها.
 • فعّل ذكرني واختر اليوم والساعة. قد يتأخر الإشعار بضع دقائق.
-• زر قائمة التلاميذ: اضغط مطولا على المربع لاختيار - أو + أو =، أو ضغطة للكتابة.
+• زر قائمة التلاميذ: اضغط مطولا على المربع لاختيار - أو + أو =، أو ضغطة للكتابة. ولملاحظة مكتوبة: ضغطة لعرضها وضغطتان لتعديلها.
 
 الإعدادات
 • الوضع المظلم، تصحيح التاريخ الهجري، رمز القفل (لا يمكن استرجاعه).
@@ -568,7 +568,8 @@ void openSettings(BuildContext context) {
 
 // Arithmetic Hijri calendar: may differ by a day or two from moon sighting.
 class DateFooter extends StatelessWidget {
-  const DateFooter({super.key});
+  const DateFooter({super.key, this.scrolling = false});
+  final bool scrolling;
 
   String text(DateTime now) {
     const days = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
@@ -603,10 +604,12 @@ class DateFooter extends StatelessWidget {
         builder: (context, _, __) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(6),
-          child: Text(text(DateTime.now()),
-              textAlign: TextAlign.center,
-              textDirection: TextDirection.rtl,
-              style: const TextStyle(fontSize: 11)),
+          child: scrolling
+              ? MarqueeLine(text(DateTime.now()).replaceAll('\n', '  -  '))
+              : Text(text(DateTime.now()),
+                  textAlign: TextAlign.center,
+                  textDirection: TextDirection.rtl,
+                  style: const TextStyle(fontSize: 11)),
         ),
       )),
     );
@@ -648,6 +651,58 @@ Future<void> editHijri(BuildContext context) async {
     await setHijri(value);
   } else {
     hijriOffset.value = old;
+  }
+}
+
+// One line that moves from right to left, then comes back from the right.
+class MarqueeLine extends StatefulWidget {
+  const MarqueeLine(this.text, {super.key});
+  final String text;
+  @override
+  State<MarqueeLine> createState() => _MarqueeLineState();
+}
+
+class _MarqueeLineState extends State<MarqueeLine>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController move =
+      AnimationController(vsync: this, duration: const Duration(seconds: 12))
+        ..repeat();
+
+  @override
+  void dispose() {
+    move.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style.copyWith(fontSize: 12);
+    final painter = TextPainter(
+      text: TextSpan(text: widget.text, style: style),
+      textDirection: TextDirection.rtl,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    return SizedBox(
+      height: painter.height,
+      child: LayoutBuilder(
+        builder: (context, box) => ClipRect(
+          child: AnimatedBuilder(
+            animation: move,
+            builder: (context, _) => Stack(children: [
+              Positioned(
+                left: box.maxWidth - move.value * (box.maxWidth + painter.width),
+                child: Text(widget.text,
+                    style: style,
+                    maxLines: 1,
+                    softWrap: false,
+                    textDirection: TextDirection.rtl),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -2201,7 +2256,7 @@ class _AttendancePageState extends State<AttendancePage> {
               tooltip: 'تصدير',
               onPressed: students.isEmpty ? null : exportList),
         ]),
-        bottomNavigationBar: const DateFooter(),
+        bottomNavigationBar: const DateFooter(scrolling: true),
         floatingActionButton: classes.isEmpty
             ? null
             : FloatingActionButton.extended(
