@@ -49,6 +49,7 @@ jobs:
           {
             echo 'android {'
             echo '    compileOptions { isCoreLibraryDesugaringEnabled = true }'
+            echo '    buildTypes { getByName("release") { isMinifyEnabled = false; isShrinkResources = false } }'
             echo '}'
             echo 'dependencies {'
             echo '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
