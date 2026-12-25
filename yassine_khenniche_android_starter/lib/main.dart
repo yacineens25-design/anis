@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
-import 'package:excel/excel.dart' hide Border, BorderStyle;
+import 'package:excel/excel.dart' hide Border, BorderStyle, TextSpan;
 import 'package:xml/xml.dart' as x;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
