@@ -2266,6 +2266,18 @@ class _AttendancePageState extends State<AttendancePage> {
         appBar: AppBar(
             titleSpacing: 0,
             title: const FittedBox(fit: BoxFit.scaleDown, child: Text('تسجيل الغيابات')),
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(36),
+              child: Container(
+                width: double.infinity,
+                color: Theme.of(context).scaffoldBackgroundColor,
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeBottom: true,
+                  child: const DateFooter(scrolling: true),
+                ),
+              ),
+            ),
             actions: [
           IconButton(
               icon: const Icon(Icons.add),
@@ -2276,7 +2288,6 @@ class _AttendancePageState extends State<AttendancePage> {
               tooltip: 'تصدير',
               onPressed: students.isEmpty ? null : exportList),
         ]),
-        bottomNavigationBar: const DateFooter(scrolling: true),
         floatingActionButton: classes.isEmpty
             ? null
             : FloatingActionButton.extended(
