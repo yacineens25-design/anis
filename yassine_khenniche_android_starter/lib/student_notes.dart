@@ -238,6 +238,26 @@ class _StudentNotesState extends State<StudentNotesPage> {
     );
   }
 
+  Future<void> editNote(String student, String old) async {
+    final text = await ask(student, old);
+    if (text != null) await setMark(student, text);
+  }
+
+  void showNote(String student, String note) {
+    showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(student, textDirection: TextDirection.rtl),
+        content: SingleChildScrollView(
+            child: Text(note, textDirection: TextDirection.rtl)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d), child: const Text('إغلاق')),
+        ],
+      ),
+    );
+  }
+
   Widget square(String student) {
     final value = '${(marks[student] as Map?)?[date] ?? ''}';
     return InkWell(
@@ -247,10 +267,17 @@ class _StudentNotesState extends State<StudentNotesPage> {
           await setMark(student, chosen == 'مسح' ? null : chosen);
         }
       },
-      onTap: () async {
-        final text = await ask(student, signs.containsKey(value) ? '' : value);
-        if (text != null) await setMark(student, text);
+      // A written note: one tap shows it all, two taps edit it.
+      onTap: () {
+        if (value.isEmpty || signs.containsKey(value)) {
+          editNote(student, '');
+        } else {
+          showNote(student, value);
+        }
       },
+      onDoubleTap: value.isEmpty || signs.containsKey(value)
+          ? null
+          : () => editNote(student, value),
       child: Container(
         width: 48,
         height: 48,
