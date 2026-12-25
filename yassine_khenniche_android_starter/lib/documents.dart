@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:pdfrx/pdfrx.dart';
 import 'package:xml/xml.dart' as x;
 
 class DocumentsPage extends StatefulWidget {
@@ -227,7 +228,9 @@ class ViewerPage extends StatelessWidget {
   }
 }
 
-// Swipe up or down to scroll; the search button jumps to a page number.
+// Pages are drawn by Android's own PDF renderer (see MainActivity).
+const _pdf = MethodChannel('pdf');
+
 class PdfScreen extends StatefulWidget {
   const PdfScreen({super.key, required this.file});
   final File file;
@@ -236,16 +239,77 @@ class PdfScreen extends StatefulWidget {
 }
 
 class _PdfScreenState extends State<PdfScreen> {
-  final PdfViewerController controller = PdfViewerController();
+  final ScrollController scroll = ScrollController();
+  final Map<int, Future<Uint8List?>> cache = {};
+  List<double> ratios = []; // height / width of every page
+  List<double> heights = [];
+  String error = '';
   int page = 1;
-  int total = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    open();
+    scroll.addListener(() {
+      var top = 0.0;
+      var i = 0;
+      final middle = scroll.offset + scroll.position.viewportDimension / 2;
+      while (i < heights.length - 1 && top + heights[i] < middle) {
+        top += heights[i];
+        i++;
+      }
+      if (i + 1 != page) setState(() => page = i + 1);
+    });
+  }
+
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> open() async {
+    try {
+      final list = await _pdf
+          .invokeListMethod<double>('sizes', {'path': widget.file.path});
+      if (mounted) setState(() => ratios = list ?? []);
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  // Only a few pages stay in memory.
+  Future<Uint8List?> image(int i) {
+    final found = cache.remove(i);
+    final result = found ??
+        _pdf.invokeMethod<Uint8List>(
+            'page', {'path': widget.file.path, 'index': i});
+    cache[i] = result;
+    if (cache.length > 8) cache.remove(cache.keys.first);
+    return result;
+  }
+
+  void zoom(int i) {
+    Navigator.push(context, MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: Text('${i + 1}')),
+        body: FutureBuilder<Uint8List?>(
+          future: image(i),
+          builder: (context, data) => data.data == null
+              ? const Center(child: CircularProgressIndicator())
+              : InteractiveViewer(
+                  maxScale: 5, child: Center(child: Image.memory(data.data!))),
+        ),
+      ),
+    ));
+  }
 
   Future<void> jump() async {
     var value = '';
     final text = await showDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text('رقم الصفحة (1 - $total)',
+        title: Text('رقم الصفحة (1 - ${ratios.length})',
             textDirection: TextDirection.rtl),
         content: TextFormField(
             autofocus: true,
@@ -262,44 +326,50 @@ class _PdfScreenState extends State<PdfScreen> {
       ),
     );
     final number = int.tryParse(text?.trim() ?? '');
-    if (number == null || number < 1 || number > total) return;
-    await controller.goToPage(pageNumber: number);
+    if (number == null || number < 1 || number > ratios.length) return;
+    final top = heights.take(number - 1).fold<double>(0, (a, b) => a + b);
+    scroll.jumpTo(top.clamp(0, scroll.position.maxScrollExtent));
   }
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    heights = [for (final r in ratios) width * r + 8];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.file.uri.pathSegments.last),
         actions: [
           TextButton.icon(
-            onPressed: total == 0 ? null : jump,
+            onPressed: ratios.isEmpty ? null : jump,
             icon: const Icon(Icons.search, color: Colors.white),
-            label: Text('${total == 0 ? 0 : page}/$total',
+            label: Text('${ratios.isEmpty ? 0 : page}/${ratios.length}',
                 style: const TextStyle(color: Colors.white)),
           ),
         ],
       ),
-      body: PdfViewer.file(
-        widget.file.path,
-        controller: controller,
-        params: PdfViewerParams(
-          // A higher value lets a swipe glide further.
-          interactionEndFrictionCoefficient: 0.001,
-          onViewerReady: (document, _) {
-            if (mounted) setState(() => total = document.pages.length);
-          },
-          onPageChanged: (current) {
-            if (mounted) setState(() => page = current ?? 1);
-          },
-          errorBannerBuilder: (context, error, stack, ref) => Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Text('تعذرت قراءة الملف:\n$error'),
-            ),
-          ),
-        ),
-      ),
+      body: error.isNotEmpty
+          ? Center(child: Text('تعذرت قراءة الملف:\n$error'))
+          : ratios.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : ListView.builder(
+                  controller: scroll,
+                  itemCount: ratios.length,
+                  itemExtentBuilder: (i, _) =>
+                      i < heights.length ? heights[i] : null,
+                  itemBuilder: (context, i) => GestureDetector(
+                    onDoubleTap: () => zoom(i),
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: FutureBuilder<Uint8List?>(
+                        future: image(i),
+                        builder: (context, data) => data.data == null
+                            ? const ColoredBox(color: Colors.white)
+                            : Image.memory(data.data!,
+                                fit: BoxFit.fill, gaplessPlayback: true),
+                      ),
+                    ),
+                  ),
+                ),
     );
   }
 }
