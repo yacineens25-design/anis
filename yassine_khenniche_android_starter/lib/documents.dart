@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:archive/archive.dart' as zip;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:xml/xml.dart' as x;
 
 class DocumentsPage extends StatefulWidget {
@@ -227,7 +227,7 @@ class ViewerPage extends StatelessWidget {
   }
 }
 
-// Free scrolling, a slider for fast moves, and jumping to a page number.
+// Swipe up or down to scroll; the search button jumps to a page number.
 class PdfScreen extends StatefulWidget {
   const PdfScreen({super.key, required this.file});
   final File file;
@@ -236,8 +236,8 @@ class PdfScreen extends StatefulWidget {
 }
 
 class _PdfScreenState extends State<PdfScreen> {
-  PDFViewController? controller;
-  int page = 0;
+  final PdfViewerController controller = PdfViewerController();
+  int page = 1;
   int total = 0;
 
   Future<void> jump() async {
@@ -263,8 +263,7 @@ class _PdfScreenState extends State<PdfScreen> {
     );
     final number = int.tryParse(text?.trim() ?? '');
     if (number == null || number < 1 || number > total) return;
-    await controller?.setPage(number - 1);
-    if (mounted) setState(() => page = number - 1);
+    await controller.goToPage(pageNumber: number);
   }
 
   @override
@@ -276,37 +275,31 @@ class _PdfScreenState extends State<PdfScreen> {
           TextButton.icon(
             onPressed: total == 0 ? null : jump,
             icon: const Icon(Icons.search, color: Colors.white),
-            label: Text('${total == 0 ? 0 : page + 1}/$total',
+            label: Text('${total == 0 ? 0 : page}/$total',
                 style: const TextStyle(color: Colors.white)),
           ),
         ],
       ),
-      body: PDFView(
-        filePath: widget.file.path,
-        pageFling: false,
-        pageSnap: false,
-        autoSpacing: false,
-        onRender: (pages) {
-          if (mounted) setState(() => total = pages ?? 0);
-        },
-        onViewCreated: (c) => controller = c,
-        onPageChanged: (current, _) {
-          if (mounted) setState(() => page = current ?? 0);
-        },
-      ),
-      bottomNavigationBar: total < 2
-          ? null
-          : SafeArea(
-              child: Slider(
-                min: 0,
-                max: (total - 1).toDouble(),
-                value: page.clamp(0, total - 1).toDouble(),
-                onChanged: (v) {
-                  setState(() => page = v.round());
-                  controller?.setPage(v.round());
-                },
-              ),
+      body: PdfViewer.file(
+        widget.file.path,
+        controller: controller,
+        params: PdfViewerParams(
+          // A higher value lets a swipe glide further.
+          interactionEndFrictionCoefficient: 0.001,
+          onViewerReady: (document, _) {
+            if (mounted) setState(() => total = document.pages.length);
+          },
+          onPageChanged: (current) {
+            if (mounted) setState(() => page = current ?? 1);
+          },
+          errorBannerBuilder: (context, error, stack, ref) => Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Text('تعذرت قراءة الملف:\n$error'),
             ),
+          ),
+        ),
+      ),
     );
   }
 }
