@@ -605,7 +605,7 @@ class DateFooter extends StatelessWidget {
         valueListenable: hijriOffset,
         builder: (context, _, __) => SafeArea(
         child: Padding(
-          padding: EdgeInsets.all(scrolling ? 0 : 6),
+          padding: const EdgeInsets.all(6),
           child: scrolling
               ? MarqueeLine(text(DateTime.now()).replaceAll('\n', '  -  '))
               : Text(text(DateTime.now()),
@@ -2265,20 +2265,7 @@ class _AttendancePageState extends State<AttendancePage> {
       child: Scaffold(
         appBar: AppBar(
             titleSpacing: 0,
-            toolbarHeight: 46,
             title: const FittedBox(fit: BoxFit.scaleDown, child: Text('تسجيل الغيابات')),
-            bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(20),
-              child: Container(
-                width: double.infinity,
-                color: Theme.of(context).scaffoldBackgroundColor,
-                child: MediaQuery.removePadding(
-                  context: context,
-                  removeBottom: true,
-                  child: const DateFooter(scrolling: true),
-                ),
-              ),
-            ),
             actions: [
           IconButton(
               icon: const Icon(Icons.add),
@@ -2289,6 +2276,7 @@ class _AttendancePageState extends State<AttendancePage> {
               tooltip: 'تصدير',
               onPressed: students.isEmpty ? null : exportList),
         ]),
+        bottomNavigationBar: const DateFooter(scrolling: true),
         floatingActionButton: classes.isEmpty
             ? null
             : FloatingActionButton.extended(
