@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import 'documents.dart';
 import 'notes.dart';
 
 final ValueNotifier<int> hijriOffset = ValueNotifier<int>(0);
@@ -366,7 +367,8 @@ List<int> patchXlsx(List<int> original,
 
 const String userGuide = """
 الصفحة الرئيسية
-• ثلاثة أقسام: تسجيل الغيابات، التعبئة الصوتية، الملاحظات.
+• أربعة أقسام: الغيابات، التعبئة الصوتية، الملاحظات، وثائقي.
+• وثائقي: ارفع ملفات PDF وWord واقرأها داخل التطبيق.
 • رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
 
 تسجيل الغيابات
@@ -654,7 +656,7 @@ Future<void> editHijri(BuildContext context) async {
   }
 }
 
-// One line that moves from right to left, then comes back from the right.
+// One line that moves from left to right, in a new colour each time.
 class MarqueeLine extends StatefulWidget {
   const MarqueeLine(this.text, {super.key});
   final String text;
@@ -664,9 +666,23 @@ class MarqueeLine extends StatefulWidget {
 
 class _MarqueeLineState extends State<MarqueeLine>
     with SingleTickerProviderStateMixin {
+  static const colors = [Colors.red, Colors.green, Colors.blue,
+    Colors.orange, Colors.purple, Colors.teal];
+  int turn = 0;
   late final AnimationController move =
-      AnimationController(vsync: this, duration: const Duration(seconds: 12))
-        ..repeat();
+      AnimationController(vsync: this, duration: const Duration(seconds: 12));
+
+  @override
+  void initState() {
+    super.initState();
+    move.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => turn = (turn + 1) % colors.length);
+        move.forward(from: 0);
+      }
+    });
+    move.forward();
+  }
 
   @override
   void dispose() {
@@ -676,7 +692,8 @@ class _MarqueeLineState extends State<MarqueeLine>
 
   @override
   Widget build(BuildContext context) {
-    final style = DefaultTextStyle.of(context).style.copyWith(fontSize: 12);
+    final style = DefaultTextStyle.of(context).style.copyWith(
+        fontSize: 12, color: colors[turn], fontWeight: FontWeight.bold);
     final painter = TextPainter(
       text: TextSpan(text: widget.text, style: style),
       textDirection: TextDirection.rtl,
@@ -691,7 +708,7 @@ class _MarqueeLineState extends State<MarqueeLine>
             animation: move,
             builder: (context, _) => Stack(children: [
               Positioned(
-                left: box.maxWidth - move.value * (box.maxWidth + painter.width),
+                left: move.value * (box.maxWidth + painter.width) - painter.width,
                 child: Text(widget.text,
                     style: style,
                     maxLines: 1,
@@ -780,6 +797,9 @@ class HomePage extends StatelessWidget {
               card(context, 'الملاحظات', Icons.edit_note,
                   const [Color(0xFF6B2D5C), Color(0xFFA34A86)],
                   const NotesPage()),
+              card(context, 'وثائقي', Icons.folder_copy,
+                  const [Color(0xFF9A4A00), Color(0xFFD9741A)],
+                  const DocumentsPage()),
               ]),
             ),
           ]),
