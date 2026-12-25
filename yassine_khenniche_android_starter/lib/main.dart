@@ -605,7 +605,7 @@ class DateFooter extends StatelessWidget {
         valueListenable: hijriOffset,
         builder: (context, _, __) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(6),
+          padding: EdgeInsets.all(scrolling ? 0 : 6),
           child: scrolling
               ? MarqueeLine(text(DateTime.now()).replaceAll('\n', '  -  '))
               : Text(text(DateTime.now()),
@@ -2265,9 +2265,10 @@ class _AttendancePageState extends State<AttendancePage> {
       child: Scaffold(
         appBar: AppBar(
             titleSpacing: 0,
+            toolbarHeight: 46,
             title: const FittedBox(fit: BoxFit.scaleDown, child: Text('تسجيل الغيابات')),
             bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(36),
+              preferredSize: const Size.fromHeight(20),
               child: Container(
                 width: double.infinity,
                 color: Theme.of(context).scaffoldBackgroundColor,
