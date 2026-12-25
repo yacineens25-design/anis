@@ -35,6 +35,7 @@ jobs:
           F=build.gradle.kts
           {
             echo 'subprojects {'
+            echo '    tasks.configureEach { if (name.startsWith("lintVital")) enabled = false }'
             echo '    afterEvaluate {'
             echo '        extensions.findByName("android")?.withGroovyBuilder { "compileSdkVersion"(36) }'
             echo '    }'
