@@ -385,6 +385,12 @@ const String userGuide = """
 • ضغطتان لعرض النص، و3 ضغطات للتصحيح، وإصبعان للتكبير.
 • صدّر الملف بعد التعبئة.
 
+تقييم المكتسبات (زر يظهر بعد رفع الملف)
+• بالصوت: أقصى = أ، مقبول = ب، جزئي = ج، أدنى = د.
+• باللمس: ضغطة = ب، ضغطتان = أ، 3 ضغطات = ج، 4 ضغطات = د.
+• الضغط المطول: تصحيح الخانة.
+• أوقف الزر للرجوع إلى الاستعمال العادي.
+
 الملاحظات
 • اكتب يدويا أو بالصوت، واضغط على الملاحظة لتعديلها.
 • فعّل ذكرني واختر اليوم والساعة. قد يتأخر الإشعار بضع دقائق.
@@ -397,6 +403,15 @@ const String userGuide = """
 تنبيه: حذف التطبيق يمسح كل البيانات، فصدّر ملفاتك.
 """;
 
+
+// Spoken assessment words become their letters.
+String gradeLetter(String text) {
+  const letters = {
+    'اقصي': 'أ', 'اقصا': 'أ', 'مقبول': 'ب', 'جزيي': 'ج', 'جزءي': 'ج',
+    'ادني': 'د', 'ادنا': 'د',
+  };
+  return letters[_plain(text.trim())] ?? text;
+}
 
 class YassineApp extends StatelessWidget {
   const YassineApp({super.key});
@@ -838,6 +853,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   bool listening = false;
   bool showTable = true;
   int? nameColumn2;
+  bool assess = false; // "تقييم المكتسبات"
   int tableFingers = 0;
   final GlobalKey tableKey = GlobalKey();
   final GlobalKey viewKey = GlobalKey();
@@ -1101,6 +1117,15 @@ class _ExcelHomeState extends State<ExcelHome> {
             }
           }
         }
+        if (assess) {
+          // Use the first guess that is one of the four words.
+          best = gradeLetter(result.recognizedWords);
+          for (final guess in result.alternates) {
+            if (best.length == 1) break;
+            final letter = gradeLetter(guess.recognizedWords);
+            if (letter.length == 1) best = letter;
+          }
+        }
         recognized = best;
       }),
     );
@@ -1257,8 +1282,41 @@ class _ExcelHomeState extends State<ExcelHome> {
     _message(tx('تم تحديد خانة بداية التعبئة', 'Start cell selected'));
   }
 
+  void gradeTap(int r, int c) {
+    // Titles and names are never replaced by a letter.
+    if (r == 0 || c == nameColumn || c == nameColumn2) return;
+    final key = '$r:$c';
+    // A pending letter for another cell is written before moving on.
+    if (key != tappedCell && tapCount > 0) writeGrade();
+    tapCount = key == tappedCell ? tapCount + 1 : 1;
+    tappedCell = key;
+    tapTimer?.cancel();
+    if (tapCount >= 4) {
+      writeGrade();
+      return;
+    }
+    tapTimer = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) writeGrade();
+    });
+  }
+
+  void writeGrade() {
+    tapTimer?.cancel();
+    final count = tapCount;
+    tapCount = 0;
+    final parts = tappedCell.split(':');
+    if (count < 1 || count > 4 || parts.length != 2) return;
+    final r = int.parse(parts[0]), c = int.parse(parts[1]);
+    if (r >= rows.length || c >= rows[r].length) return;
+    setState(() => rows[r][c] = const ['ب', 'أ', 'ج', 'د'][count - 1]);
+  }
+
   // 1 tap selects, 2 taps show the full text, 3 taps edit the cell.
   void handleCellTap(int r, int c) {
+    if (assess) {
+      gradeTap(r, c);
+      return;
+    }
     final key = '$r:$c';
     tapCount = key == tappedCell ? tapCount + 1 : 1;
     tappedCell = key;
@@ -1376,6 +1434,18 @@ class _ExcelHomeState extends State<ExcelHome> {
             icon: const Icon(Icons.folder),
             label: Text(tx('ملفاتي المحفوظة', 'My saved files')),
           ),
+          if (workbook != null)
+            Center(
+              child: FilterChip(
+                label: Text(tx('تقييم المكتسبات', 'Skills assessment')),
+                selected: assess,
+                onSelected: (v) {
+                  tapTimer?.cancel();
+                  tapCount = 0;
+                  setState(() => assess = v);
+                },
+              ),
+            ),
           if (workbook != null) ...[
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
@@ -1531,7 +1601,15 @@ class _ExcelHomeState extends State<ExcelHome> {
                         DataCell(
                           Text(shortText(rows[r][c]), overflow: TextOverflow.ellipsis),
                           onTap: () => handleCellTap(r, c),
-                          onLongPress: () => showCellMenu(r, c),
+                          onLongPress: () {
+                            if (!assess) {
+                              showCellMenu(r, c);
+                              return;
+                            }
+                            tapTimer?.cancel();
+                            tapCount = 0;
+                            editCell(r, c);
+                          },
                         )),
                     )),
                 )),
