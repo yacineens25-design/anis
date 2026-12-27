@@ -10,13 +10,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:xml/xml.dart' as x;
 
 class DocumentsPage extends StatefulWidget {
-  const DocumentsPage({super.key});
+  const DocumentsPage({super.key, this.path});
+  final String? path; // null: the main folder
   @override
   State<DocumentsPage> createState() => _DocumentsPageState();
 }
 
 class _DocumentsPageState extends State<DocumentsPage> {
-  List<File> files = [];
+  List<FileSystemEntity> items = [];
 
   @override
   void initState() {
@@ -24,17 +25,48 @@ class _DocumentsPageState extends State<DocumentsPage> {
     load();
   }
 
-  Future<Directory> folder() async => Directory(
+  Future<Directory> root() async => Directory(
           '${(await getApplicationDocumentsDirectory()).path}/documents')
       .create(recursive: true);
 
+  Future<Directory> folder() async =>
+      widget.path == null ? root() : Directory(widget.path!);
+
+  String nameOf(FileSystemEntity f) =>
+      f.path.substring(f.path.lastIndexOf('/') + 1);
+
   Future<void> load() async {
-    final list = (await folder()).listSync().whereType<File>().toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-    if (mounted) setState(() => files = list);
+    final dir = await folder();
+    final list = dir
+        .listSync()
+        .where((e) => nameOf(e) != 'order.json')
+        .toList();
+    var order = <String>[];
+    try {
+      order = (jsonDecode(await File('${dir.path}/order.json').readAsString())
+              as List)
+          .cast<String>();
+    } catch (_) {}
+    int rank(FileSystemEntity e) {
+      final i = order.indexOf(nameOf(e));
+      if (i >= 0) return i;
+      // New items: folders first.
+      return order.length + (e is Directory ? 0 : 1);
+    }
+    list.sort((x, y) {
+      final r = rank(x).compareTo(rank(y));
+      return r != 0 ? r : x.path.compareTo(y.path);
+    });
+    if (mounted) setState(() => items = list);
   }
 
-  String nameOf(File f) => f.uri.pathSegments.last;
+  Future<void> saveOrder() async => File('${(await folder()).path}/order.json')
+      .writeAsString(jsonEncode([for (final e in items) nameOf(e)]));
+
+  void say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
 
   Future<void> add() async {
     final picked = await FilePicker.platform.pickFiles(
@@ -58,49 +90,98 @@ class _DocumentsPageState extends State<DocumentsPage> {
     await load();
   }
 
-  Future<void> rename(File file) async {
-    final full = nameOf(file);
-    final dot = full.lastIndexOf('.');
-    final ending = full.substring(dot);
-    var value = full.substring(0, dot);
-    final name = await showDialog<String>(
+  Future<String?> ask(String title, String initial) {
+    var value = initial;
+    return showDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('تعديل اسم الملف'),
+        title: Text(title, textDirection: TextDirection.rtl),
         content: TextFormField(
-            initialValue: value,
+            initialValue: initial,
             autofocus: true,
             onChanged: (v) => value = v),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
           FilledButton(
-              onPressed: () => Navigator.pop(d, value.trim()),
+              onPressed: () =>
+                  Navigator.pop(d, value.trim().replaceAll('/', '-')),
               child: const Text('حفظ')),
         ],
       ),
     );
-    if (name == null || name.isEmpty || !mounted) return;
-    final target =
-        File('${file.parent.path}/${name.replaceAll('/', '-')}$ending');
-    if (target.path == file.path) return;
-    // Never overwrite another document.
-    if (await target.exists()) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('يوجد ملف بهذا الاسم')));
-      }
-      return;
-    }
-    await file.rename(target.path);
+  }
+
+  Future<bool> exists(String path) async =>
+      await FileSystemEntity.type(path) != FileSystemEntityType.notFound;
+
+  Future<void> newFolder() async {
+    final name = await ask('اسم المجلد', '');
+    if (name == null || name.isEmpty || name.startsWith('.')) return;
+    final path = '${(await folder()).path}/$name';
+    if (await exists(path)) return say('الاسم موجود من قبل');
+    await Directory(path).create();
     await load();
   }
 
-  Future<void> remove(File file) async {
+  Future<void> rename(FileSystemEntity item) async {
+    final full = nameOf(item);
+    final dot = item is File ? full.lastIndexOf('.') : -1;
+    final ending = dot < 0 ? '' : full.substring(dot);
+    final name =
+        await ask('تعديل الاسم', dot < 0 ? full : full.substring(0, dot));
+    if (name == null || name.isEmpty || name.startsWith('.')) return;
+    final target = '${item.parent.path}/$name$ending';
+    if (target == item.path) return;
+    if (await exists(target)) return say('الاسم موجود من قبل');
+    final i = items.indexOf(item);
+    final renamed = await item.rename(target);
+    if (i >= 0) items[i] = renamed;
+    await saveOrder();
+    await load();
+  }
+
+  // Moves a document into any folder, or back to the main page.
+  Future<void> move(File file) async {
+    final base = await root();
+    final folders = [
+      base,
+      ...base.listSync(recursive: true).whereType<Directory>()
+    ].where((d) => d.path != file.parent.path).toList();
+    if (!mounted) return;
+    final target = await showDialog<Directory>(
+      context: context,
+      builder: (d) => SimpleDialog(
+        title: const Text('انقل إلى', textDirection: TextDirection.rtl),
+        children: [
+          for (final f in folders)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(d, f),
+              child: Text(
+                  f.path == base.path
+                      ? 'الصفحة الرئيسية لوثائقي'
+                      : f.path.substring(base.path.length + 1),
+                  textDirection: TextDirection.rtl),
+            ),
+        ],
+      ),
+    );
+    if (target == null) return;
+    final path = '${target.path}/${nameOf(file)}';
+    if (await exists(path)) return say('يوجد ملف بهذا الاسم هناك');
+    await file.rename(path);
+    await load();
+  }
+
+  Future<void> remove(FileSystemEntity item) async {
     final sure = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        content: Text('حذف ${nameOf(file)}؟'),
+        content: Text(
+            item is Directory
+                ? 'حذف المجلد ${nameOf(item)} وكل ما بداخله؟'
+                : 'حذف ${nameOf(item)}؟',
+            textDirection: TextDirection.rtl),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
@@ -111,8 +192,53 @@ class _DocumentsPageState extends State<DocumentsPage> {
       ),
     );
     if (sure != true) return;
-    await file.delete();
+    await item.delete(recursive: true);
     await load();
+  }
+
+  Widget tile(FileSystemEntity item) {
+    final pdf = item.path.toLowerCase().endsWith('.pdf');
+    final isFolder = item is Directory;
+    return ListTile(
+      key: ValueKey(item.path),
+      leading: Icon(
+          isFolder
+              ? Icons.folder
+              : pdf
+                  ? Icons.picture_as_pdf
+                  : Icons.description,
+          color: isFolder
+              ? Colors.amber
+              : pdf
+                  ? Colors.red
+                  : Colors.blue),
+      title: GestureDetector(
+        onDoubleTap: () => rename(item),
+        child: Text(nameOf(item)),
+      ),
+      onTap: () async {
+        await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+                builder: (_) => item is File
+                    ? ViewerPage(file: item)
+                    : DocumentsPage(path: item.path)));
+        await load();
+      },
+      trailing: PopupMenuButton<String>(
+        onSelected: (choice) {
+          if (choice == 'rename') rename(item);
+          if (choice == 'move' && item is File) move(item);
+          if (choice == 'delete') remove(item);
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'rename', child: Text('تعديل الاسم')),
+          if (item is File)
+            const PopupMenuItem(value: 'move', child: Text('نقل إلى مجلد')),
+          const PopupMenuItem(value: 'delete', child: Text('حذف')),
+        ],
+      ),
+    );
   }
 
   @override
@@ -120,38 +246,32 @@ class _DocumentsPageState extends State<DocumentsPage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(title: const Text('وثائقي')),
+        appBar: AppBar(
+            title: Text(widget.path == null
+                ? 'وثائقي'
+                : widget.path!.substring(widget.path!.lastIndexOf('/') + 1)),
+            actions: [
+              IconButton(
+                  icon: const Icon(Icons.create_new_folder),
+                  tooltip: 'مجلد جديد',
+                  onPressed: newFolder),
+            ]),
         floatingActionButton: FloatingActionButton.extended(
             onPressed: add,
             icon: const Icon(Icons.upload_file),
             label: const Text('رفع وثيقة')),
-        body: files.isEmpty
+        body: items.isEmpty
             ? const Center(child: Text('لا توجد وثائق'))
-            : ListView(
+            : ReorderableListView(
                 padding: const EdgeInsets.only(bottom: 90),
-                children: [
-                  for (final file in files)
-                    ListTile(
-                      leading: Icon(
-                          file.path.toLowerCase().endsWith('.pdf')
-                              ? Icons.picture_as_pdf
-                              : Icons.description,
-                          color: file.path.toLowerCase().endsWith('.pdf')
-                              ? Colors.red
-                              : Colors.blue),
-                      title: GestureDetector(
-                        onDoubleTap: () => rename(file),
-                        child: Text(nameOf(file)),
-                      ),
-                      onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                              builder: (_) => ViewerPage(file: file))),
-                      trailing: IconButton(
-                          icon: const Icon(Icons.delete),
-                          onPressed: () => remove(file)),
-                    ),
-                ],
+                onReorder: (from, to) {
+                  setState(() {
+                    if (to > from) to--;
+                    items.insert(to, items.removeAt(from));
+                  });
+                  saveOrder();
+                },
+                children: [for (final item in items) tile(item)],
               ),
       ),
     );
