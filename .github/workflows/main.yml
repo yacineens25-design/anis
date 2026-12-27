@@ -118,6 +118,27 @@ jobs:
             echo '}'
           } >> build.gradle.kts
 
+      - name: Use the fixed signing key
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "Secret KEYSTORE is missing"; exit 1; fi
+          echo "$KEYSTORE" | tr -d ' \r\n' | base64 -d > "$HOME/app.keystore"
+          keytool -list -v -keystore "$HOME/app.keystore" -storepass android | grep "SHA1:"
+          cd "$APP_DIR/android/app"
+          {
+            echo 'android {'
+            echo '    signingConfigs {'
+            echo '        getByName("debug") {'
+            echo '            storeFile = file(System.getenv("HOME") + "/app.keystore")'
+            echo '            storePassword = "android"'
+            echo '            keyAlias = "androiddebugkey"'
+            echo '            keyPassword = "android"'
+            echo '        }'
+            echo '    }'
+            echo '}'
+          } >> build.gradle.kts
+
       - name: Build APK
         run: |
           cd "$APP_DIR"
