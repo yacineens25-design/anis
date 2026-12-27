@@ -287,6 +287,34 @@ List<int> patchXlsx(List<int> original,
 
   final book = read('xl/workbook.xml');
   final rels = read('xl/_rels/workbook.xml.rels');
+  // A centred copy of a cell style is made once and reused.
+  final styles = archive.findFile('xl/styles.xml') == null
+      ? null
+      : read('xl/styles.xml');
+  final centred = <int, int>{};
+  int centre(int index) => centred.putIfAbsent(index, () {
+        final list = named(styles!, 'cellXfs').first;
+        final xfs = list.childElements.toList();
+        if (index >= xfs.length) return index;
+        final copy = xfs[index].copy();
+        final found = copy.childElements
+            .where((e) => e.name.local == 'alignment').firstOrNull;
+        if (found?.getAttribute('horizontal') == 'center' &&
+            found?.getAttribute('vertical') == 'center') {
+          return index;
+        }
+        var alignment = found;
+        if (alignment == null) {
+          alignment = x.XmlElement(x.XmlName('alignment', copy.name.prefix));
+          copy.children.insert(0, alignment);
+        }
+        alignment.setAttribute('horizontal', 'center');
+        alignment.setAttribute('vertical', 'center');
+        copy.setAttribute('applyAlignment', '1');
+        list.children.add(copy);
+        list.setAttribute('count', '${xfs.length + 1}');
+        return xfs.length;
+      });
   for (final name in after.keys) {
     final old = before[name]!, now = after[name]!;
     final changes = <List<int>>[];
@@ -343,6 +371,10 @@ List<int> patchXlsx(List<int> original,
       cellNode.removeAttribute('t');
       final value = now[r][c];
       if (value.isEmpty) continue;
+      if (styles != null) {
+        final style = int.tryParse(cellNode.getAttribute('s') ?? '') ?? 0;
+        cellNode.setAttribute('s', '${centre(style)}');
+      }
       if (value.length <= 15 && RegExp(r'^-?(0|[1-9]\d*)(\.\d+)?$').hasMatch(value)) {
         cellNode.children.add(x.XmlElement(tag('v'), [], [x.XmlText(value)]));
       } else {
@@ -356,6 +388,7 @@ List<int> patchXlsx(List<int> original,
     }
     write(path, doc);
   }
+  if (centred.isNotEmpty) write('xl/styles.xml', styles!);
   // Ask Excel to recalculate formulas when the file is opened.
   final calc = named(book, 'calcPr').firstOrNull;
   if (calc != null) {
@@ -615,8 +648,8 @@ class DateFooter extends StatelessWidget {
   Widget build(BuildContext context) {
     // Checks the phone's clock again every minute.
     return StreamBuilder<int>(
-      stream: Stream<int>.periodic(const Duration(minutes: 1), (i) => i),
-      builder: (context, _) => ValueListenableBuilder<int>(
+      stream: Stream<int>.periodic(Duration(seconds: scrolling ? 60 : 5), (i) => i),
+      builder: (context, tick) => ValueListenableBuilder<int>(
         valueListenable: hijriOffset,
         builder: (context, _, __) => SafeArea(
         child: Padding(
@@ -626,7 +659,11 @@ class DateFooter extends StatelessWidget {
               : Text(text(DateTime.now()),
                   textAlign: TextAlign.center,
                   textDirection: TextDirection.rtl,
-                  style: const TextStyle(fontSize: 11)),
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: const [Colors.red, Colors.green, Colors.blue,
+                        Colors.orange, Colors.purple, Colors.teal]
+                          [(tick.data ?? 0) % 6])),
         ),
       )),
     );
@@ -854,6 +891,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   bool showTable = true;
   int? nameColumn2;
   bool assess = false; // "تقييم المكتسبات"
+  bool assessNotice = false;
   int tableFingers = 0;
   final GlobalKey tableKey = GlobalKey();
   final GlobalKey viewKey = GlobalKey();
@@ -979,20 +1017,39 @@ class _ExcelHomeState extends State<ExcelHome> {
     final dir = await filesDir();
     final files = dir.listSync().whereType<File>()
         .where((f) => f.path.toLowerCase().endsWith('.xlsx')).toList();
+    final orderFile = File('${dir.path}/order.json');
+    try {
+      final order = (jsonDecode(await orderFile.readAsString()) as List)
+          .cast<String>();
+      int rank(File f) {
+        final i = order.indexOf(f.uri.pathSegments.last);
+        return i < 0 ? order.length : i;
+      }
+      files.sort((a, b) => rank(a).compareTo(rank(b)));
+    } catch (_) {}
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refresh) => SimpleDialog(
+        builder: (context, refresh) => AlertDialog(
           title: Text(tx('ملفاتي المحفوظة', 'My saved files')),
-          children: [
-            if (files.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(tx('لا توجد ملفات', 'No files')),
-              ),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 400,
+            // Long press a file and drag it up or down.
+            child: ReorderableListView(
+              onReorder: (from, to) {
+                refresh(() {
+                  if (to > from) to--;
+                  files.insert(to, files.removeAt(from));
+                });
+                orderFile.writeAsString(jsonEncode(
+                    [for (final f in files) f.uri.pathSegments.last]));
+              },
+              children: [
             for (final file in files)
               ListTile(
+                key: ValueKey(file.path),
                 title: Text(file.uri.pathSegments.last),
                 selected: file.path == storedPath,
                 onTap: () {
@@ -1032,7 +1089,9 @@ class _ExcelHomeState extends State<ExcelHome> {
                   },
                 ),
               ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1436,15 +1495,39 @@ class _ExcelHomeState extends State<ExcelHome> {
           ),
           if (workbook != null)
             Center(
-              child: FilterChip(
-                label: Text(tx('تقييم المكتسبات', 'Skills assessment')),
-                selected: assess,
-                onSelected: (v) {
-                  tapTimer?.cancel();
-                  tapCount = 0;
-                  setState(() => assess = v);
-                },
-              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (assessNotice)
+                  const Card(
+                    color: Colors.black87,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: Text('تم تفعيل وضع تقييم المكتسبات',
+                          textDirection: TextDirection.rtl,
+                          style: TextStyle(color: Colors.white)),
+                    ),
+                  ),
+                FilterChip(
+                  label: Text(tx('تقييم المكتسبات', 'Skills assessment')),
+                  labelStyle: const TextStyle(color: Colors.white),
+                  color: WidgetStatePropertyAll(
+                      assess ? Colors.red.shade900 : Colors.red.shade600),
+                  checkmarkColor: Colors.white,
+                  selected: assess,
+                  onSelected: (v) {
+                    tapTimer?.cancel();
+                    tapCount = 0;
+                    setState(() {
+                      assess = v;
+                      assessNotice = v;
+                    });
+                    if (v) {
+                      Future.delayed(const Duration(seconds: 2), () {
+                        if (mounted) setState(() => assessNotice = false);
+                      });
+                    }
+                  },
+                ),
+              ]),
             ),
           if (workbook != null) ...[
             const SizedBox(height: 12),
@@ -2145,6 +2228,71 @@ class _AttendancePageState extends State<AttendancePage> {
     );
   }
 
+  // Hours of absence over any set of months (morning 3, evening 2).
+  void showHours() {
+    const names = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية',
+      'أوت', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+    final start = picked ?? DateTime.now();
+    var year = start.year;
+    final months = <String>{format(start).substring(0, 7)};
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(builder: (context, refresh) {
+          return AlertDialog(
+            title: const Text('ساعات الغياب'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView(shrinkWrap: true, children: [
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  TextButton(onPressed: () => refresh(() => year--), child: const Text('السابق')),
+                  Text('$year'),
+                  TextButton(onPressed: () => refresh(() => year++), child: const Text('التالي')),
+                ]),
+                Wrap(spacing: 4, children: [
+                  for (var m = 1; m <= 12; m++)
+                    FilterChip(
+                      label: Text(names[m - 1]),
+                      selected: months.contains('$year-${'$m'.padLeft(2, '0')}'),
+                      onSelected: (on) => refresh(() {
+                        final key = '$year-${'$m'.padLeft(2, '0')}';
+                        on ? months.add(key) : months.remove(key);
+                      }),
+                    ),
+                ]),
+                Text('الأشهر المختارة: ${(months.toList()..sort()).join('، ')}'),
+                const Divider(),
+                for (final s in students)
+                  Builder(builder: (context) {
+                    final missed = (absences[s] ?? []).where((e) {
+                      final date = e.split('|').first;
+                      final d = DateTime.tryParse(date);
+                      return months.contains(date.substring(0, 7)) &&
+                          d != null && isWorkDay(d);
+                    }).toList();
+                    final am = missed.where((e) => e.endsWith('|am')).length;
+                    final pm = missed.length - am;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(s),
+                      subtitle: Text('الغيابات: ${missed.length}  (صباح: $am، مساء: $pm)'),
+                      trailing: Text('${am * 3 + pm * 2} سا'),
+                    );
+                  }),
+              ]),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('إغلاق')),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
   // Popup with a month selector: class totals, or hours per student.
   void showMonth({required bool hours}) {
     const names = ['جانفي', 'فيفري', 'مارس', 'أفريل', 'ماي', 'جوان', 'جويلية',
@@ -2430,7 +2578,7 @@ class _AttendancePageState extends State<AttendancePage> {
                     label: const Text('حصيلة الشهر'),
                   ),
                   IconButton.filledTonal(
-                    onPressed: () => showMonth(hours: true),
+                    onPressed: showHours,
                     icon: const Icon(Icons.access_time),
                     tooltip: 'ساعات الغياب',
                   ),
