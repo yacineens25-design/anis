@@ -401,7 +401,7 @@ List<int> patchXlsx(List<int> original,
 const String userGuide = """
 الصفحة الرئيسية
 • أربعة أقسام: الغيابات، التعبئة الصوتية، الملاحظات، وثائقي.
-• وثائقي: ارفع ملفات PDF وWord واقرأها داخل التطبيق.
+• وثائقي: ارفع ملفات PDF وWord، وأنشئ مجلدات، واضغط مطولا واسحب للترتيب.
 • رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
 
 تسجيل الغيابات
@@ -648,8 +648,8 @@ class DateFooter extends StatelessWidget {
   Widget build(BuildContext context) {
     // Checks the phone's clock again every minute.
     return StreamBuilder<int>(
-      stream: Stream<int>.periodic(Duration(seconds: scrolling ? 60 : 5), (i) => i),
-      builder: (context, tick) => ValueListenableBuilder<int>(
+      stream: Stream<int>.periodic(const Duration(minutes: 1), (i) => i),
+      builder: (context, _) => ValueListenableBuilder<int>(
         valueListenable: hijriOffset,
         builder: (context, _, __) => SafeArea(
         child: Padding(
@@ -661,9 +661,7 @@ class DateFooter extends StatelessWidget {
                   textDirection: TextDirection.rtl,
                   style: TextStyle(
                       fontSize: 11,
-                      color: const [Colors.red, Colors.green, Colors.blue,
-                        Colors.orange, Colors.purple, Colors.teal]
-                          [(tick.data ?? 0) % 6])),
+                      color: Colors.red)),
         ),
       )),
     );
@@ -891,7 +889,6 @@ class _ExcelHomeState extends State<ExcelHome> {
   bool showTable = true;
   int? nameColumn2;
   bool assess = false; // "تقييم المكتسبات"
-  bool assessNotice = false;
   int tableFingers = 0;
   final GlobalKey tableKey = GlobalKey();
   final GlobalKey viewKey = GlobalKey();
@@ -1496,16 +1493,6 @@ class _ExcelHomeState extends State<ExcelHome> {
           if (workbook != null)
             Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (assessNotice)
-                  const Card(
-                    color: Colors.black87,
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      child: Text('تم تفعيل وضع تقييم المكتسبات',
-                          textDirection: TextDirection.rtl,
-                          style: TextStyle(color: Colors.white)),
-                    ),
-                  ),
                 FilterChip(
                   label: Text(tx('تقييم المكتسبات', 'Skills assessment')),
                   labelStyle: const TextStyle(color: Colors.white),
@@ -1516,14 +1503,16 @@ class _ExcelHomeState extends State<ExcelHome> {
                   onSelected: (v) {
                     tapTimer?.cancel();
                     tapCount = 0;
-                    setState(() {
-                      assess = v;
-                      assessNotice = v;
-                    });
+                    setState(() => assess = v);
+                    final messenger = ScaffoldMessenger.of(context);
+                    messenger.hideCurrentSnackBar();
                     if (v) {
-                      Future.delayed(const Duration(seconds: 2), () {
-                        if (mounted) setState(() => assessNotice = false);
-                      });
+                      messenger.showSnackBar(const SnackBar(
+                        backgroundColor: Colors.red,
+                        content: Text('تم تفعيل وضع تقييم المكتسبات',
+                            textDirection: TextDirection.rtl,
+                            style: TextStyle(color: Colors.white)),
+                      ));
                     }
                   },
                 ),
