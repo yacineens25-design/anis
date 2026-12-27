@@ -12,7 +12,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
-import 'cloud.dart';
 import 'documents.dart';
 import 'notes.dart';
 
@@ -146,10 +145,7 @@ Future<void> main() async {
   try {
     hijriOffset.value = int.parse(await (await _hijriFile()).readAsString());
   } catch (_) {}
-  // Saves to the Google account, only if the person created one.
-  AppLifecycleListener(onPause: cloudAutoSave);
   runApp(const YassineApp());
-  cloudAutoSave();
 }
 
 const navy = Color(0xFF071B49);
@@ -373,7 +369,6 @@ const String userGuide = """
 الصفحة الرئيسية
 • أربعة أقسام: الغيابات، التعبئة الصوتية، الملاحظات، وثائقي.
 • وثائقي: ارفع ملفات PDF وWord واقرأها داخل التطبيق.
-• آخر الإعدادات: إنشاء حساب اختياري يحفظ ملفاتك في Gmail ويسترجعها.
 • رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
 
 تسجيل الغيابات
@@ -564,14 +559,6 @@ void openSettings(BuildContext context) {
                     await editHijri(context);
                     refresh(() {});
                   },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.account_circle),
-                  title: const Text('إنشاء حساب في ياسين خنيش',
-                      textDirection: TextDirection.rtl),
-                  subtitle: const Text('اختياري: حفظ ملفاتك في حساب Gmail',
-                      textDirection: TextDirection.rtl),
-                  onTap: () => accountMenu(context),
                 ),
               ],
             ),
