@@ -30,7 +30,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
       .create(recursive: true);
 
   Future<Directory> folder() async =>
-      widget.path == null ? root() : Directory(widget.path!);
+      widget.path == null ? await root() : Directory(widget.path!);
 
   String nameOf(FileSystemEntity f) =>
       f.path.substring(f.path.lastIndexOf('/') + 1);
