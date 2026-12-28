@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:xml/xml.dart' as x;
 
 import 'sheet_view.dart';
+import 'word_view.dart';
 
 const _images = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
 bool _isImage(String path) =>
@@ -297,41 +298,6 @@ class ViewerPage extends StatelessWidget {
   const ViewerPage({super.key, required this.file});
   final File file;
 
-  // Word: the text of paragraphs and tables only.
-  Future<List<String>> wordText() async {
-    final archive = zip.ZipDecoder().decodeBytes(await file.readAsBytes());
-    final xml = x.XmlDocument.parse(utf8
-        .decode(archive.findFile('word/document.xml')!.content as List<int>));
-    String read(x.XmlElement e) => e.descendants
-        .whereType<x.XmlElement>()
-        .map((n) => n.name.local == 't'
-            ? n.innerText
-            : n.name.local == 'tab'
-                ? '\t'
-                : n.name.local == 'br'
-                    ? '\n'
-                    : '')
-        .join();
-    final body = xml.descendants
-        .whereType<x.XmlElement>()
-        .firstWhere((e) => e.name.local == 'body');
-    final lines = <String>[];
-    for (final block in body.childElements) {
-      if (block.name.local == 'tbl') {
-        for (final row
-            in block.childElements.where((e) => e.name.local == 'tr')) {
-          lines.add(row.childElements
-              .where((e) => e.name.local == 'tc')
-              .map(read)
-              .join('  |  '));
-        }
-      } else {
-        lines.add(read(block));
-      }
-    }
-    return lines;
-  }
-
   @override
   Widget build(BuildContext context) {
     if (file.path.toLowerCase().endsWith('.pdf')) return PdfScreen(file: file);
@@ -345,30 +311,7 @@ class ViewerPage extends StatelessWidget {
             maxScale: 6, child: Center(child: Image.file(file))),
       );
     }
-    return Scaffold(
-      appBar: AppBar(title: Text(file.uri.pathSegments.last)),
-      body: FutureBuilder<List<String>>(
-              future: wordText(),
-              builder: (context, result) {
-                if (result.hasError) {
-                  return const Center(child: Text('تعذرت قراءة الملف'));
-                }
-                if (!result.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final lines = result.data!;
-                return ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: lines.length,
-                  itemBuilder: (context, i) => Text(lines[i],
-                      textDirection: RegExp('[\u0600-\u06FF]').hasMatch(lines[i])
-                          ? TextDirection.rtl
-                          : TextDirection.ltr,
-                      style: const TextStyle(fontSize: 16, height: 1.7)),
-                );
-              },
-            ),
-    );
+    return WordScreen(file: file);
   }
 }
 
