@@ -416,6 +416,7 @@ const String userGuide = """
 • استورد الملف. يُحفظ عملك في ملفاتي المحفوظة.
 • اختر الاسم واللقب وخانة البداية، أو اضغط مطولا على خانة.
 • ضغطتان لعرض النص، و3 ضغطات للتصحيح، وإصبعان للتكبير.
+• عنوان العمود يظهر تحت ورقة العمل، ويمكن تحديد سطره بالضغط المطول.
 • صدّر الملف بعد التعبئة.
 
 تقييم المكتسبات (زر يظهر بعد رفع الملف)
@@ -878,6 +879,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   List<List<String>> rows = [];
   int selectedRow = 1;
   int startRow = 1;
+  int? headerRow; // chosen from the long-press menu; null = automatic
   int tapCount = 0;
   String tappedCell = '';
   Timer? tapTimer;
@@ -1113,6 +1115,7 @@ class _ExcelHomeState extends State<ExcelHome> {
     }
     selectedRow = rows.length > 1 ? 1 : 0;
     startRow = selectedRow;
+    headerRow = null;
     selectedCol = rows.isNotEmpty && rows.first.length > 1 ? 1 : 0;
     targetColumn = selectedCol;
     showTableStart();
@@ -1234,6 +1237,20 @@ class _ExcelHomeState extends State<ExcelHome> {
     });
   }
 
+  // The title of the column being filled, always read from the table.
+  String columnTitle() {
+    String at(int r) => r >= 0 && r < rows.length && targetColumn >= 0 &&
+            targetColumn < rows[r].length
+        ? rows[r][targetColumn].trim()
+        : '';
+    if (headerRow != null) return at(headerRow!);
+    // Otherwise the nearest written cell above the start cell.
+    for (var r = startRow - 1; r >= 0; r--) {
+      if (at(r).isNotEmpty) return at(r);
+    }
+    return '';
+  }
+
   void _saveValue(String value) {
     while (rows[selectedRow].length <= targetColumn) {
       rows[selectedRow].add('');
@@ -1309,12 +1326,16 @@ class _ExcelHomeState extends State<ExcelHome> {
           option('start', Icons.play_arrow, tx('خانة بداية التعبئة', 'Start cell')),
           option('surname', Icons.badge, tx('اللقب', 'Surname')),
           option('name', Icons.person, tx('الاسم', 'Name')),
+          option('title', Icons.title, tx('عنوان العمود', 'Column title')),
         ]);
       },
     );
     if (choice == null || !mounted) return;
     if (choice == 'start') {
       setStartCell(r, c);
+    } else if (choice == 'title') {
+      // The whole row becomes the titles row, so each column shows its own.
+      setState(() => headerRow = r);
     } else {
       setState(() {
         if (choice == 'name') {
@@ -1527,6 +1548,18 @@ class _ExcelHomeState extends State<ExcelHome> {
               items: sheetNames.map((s) =>
                 DropdownMenuItem(value: s, child: Text(s))).toList(),
               onChanged: (v) { if (v != null) chooseSheet(v); },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${tx('عنوان العمود', 'Column title')}: '
+              '${columnTitle().isEmpty ? '—' : columnTitle()}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              textDirection:
+                  language == 'en' ? TextDirection.ltr : TextDirection.rtl,
+              style: TextStyle(
+                  fontSize: 18, fontWeight: FontWeight.bold, color: accent),
             ),
             const SizedBox(height: 12),
             Card(child: Padding(
