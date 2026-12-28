@@ -375,16 +375,18 @@ class _SheetScreenState extends State<SheetScreen> {
                   // A right-to-left sheet starts at its right edge.
                   if (placed != current) {
                     placed = current;
+                    // First view: the whole width of the table fits the screen.
+                    final k = (view.maxWidth / sheet.size.width).clamp(0.05, 1.0);
+                    final free = view.maxWidth - sheet.size.width * k;
                     zoom.value = Matrix4.identity()
-                      ..translate(rtl
-                          ? view.maxWidth - sheet.size.width
-                          : 0.0);
+                      ..translate(rtl ? free : 0.0)
+                      ..scale(k);
                   }
                   return InteractiveViewer(
                     transformationController: zoom,
                     constrained: false,
                     boundaryMargin: const EdgeInsets.all(200),
-                    minScale: 0.2,
+                    minScale: 0.05,
                     maxScale: 4,
                     child: SizedBox.fromSize(
                       size: sheet.size,
