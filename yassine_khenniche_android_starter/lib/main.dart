@@ -752,6 +752,7 @@ class _MarqueeLineState extends State<MarqueeLine>
     });
     waiting = widget.delay > Duration.zero;
     if (waiting) {
+      turn = 1; // the first pass is not red, so the change is visible
       Future.delayed(widget.delay, () {
         if (!mounted) return;
         setState(() => waiting = false);
@@ -772,7 +773,7 @@ class _MarqueeLineState extends State<MarqueeLine>
   Widget build(BuildContext context) {
     final style = DefaultTextStyle.of(context).style.copyWith(
         fontSize: 12,
-        color: waiting ? Colors.teal : colors[turn],
+        color: waiting ? Colors.red : colors[turn],
         fontWeight: FontWeight.bold);
     final painter = TextPainter(
       text: TextSpan(text: widget.text, style: style),
