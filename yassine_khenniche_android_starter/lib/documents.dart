@@ -9,6 +9,12 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xml/xml.dart' as x;
 
+import 'sheet_view.dart';
+
+const _images = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
+bool _isImage(String path) =>
+    _images.contains(path.split('.').last.toLowerCase());
+
 class DocumentsPage extends StatefulWidget {
   const DocumentsPage({super.key, this.path});
   final String? path; // null: the main folder
@@ -71,7 +77,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
   Future<void> add() async {
     final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['pdf', 'docx'],
+        allowedExtensions: ['pdf', 'docx', 'xlsx', ..._images],
         allowMultiple: true,
         withData: true);
     if (picked == null) return;
@@ -206,12 +212,20 @@ class _DocumentsPageState extends State<DocumentsPage> {
               ? Icons.folder
               : pdf
                   ? Icons.picture_as_pdf
-                  : Icons.description,
+                  : _isImage(item.path)
+                      ? Icons.image
+                      : item.path.toLowerCase().endsWith('.xlsx')
+                          ? Icons.table_chart
+                          : Icons.description,
           color: isFolder
               ? Colors.amber
               : pdf
                   ? Colors.red
-                  : Colors.blue),
+                  : _isImage(item.path)
+                      ? Colors.purple
+                      : item.path.toLowerCase().endsWith('.xlsx')
+                          ? Colors.green
+                          : Colors.blue),
       title: GestureDetector(
         onDoubleTap: () => rename(item),
         child: Text(nameOf(item)),
@@ -321,6 +335,16 @@ class ViewerPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (file.path.toLowerCase().endsWith('.pdf')) return PdfScreen(file: file);
+    if (file.path.toLowerCase().endsWith('.xlsx')) {
+      return SheetScreen(file: file);
+    }
+    if (_isImage(file.path)) {
+      return Scaffold(
+        appBar: AppBar(title: Text(file.uri.pathSegments.last)),
+        body: InteractiveViewer(
+            maxScale: 6, child: Center(child: Image.file(file))),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: Text(file.uri.pathSegments.last)),
       body: FutureBuilder<List<String>>(
