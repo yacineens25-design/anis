@@ -401,7 +401,7 @@ List<int> patchXlsx(List<int> original,
 const String userGuide = """
 الصفحة الرئيسية
 • أربعة أقسام: الغيابات، التعبئة الصوتية، الملاحظات، وثائقي.
-• وثائقي: ارفع ملفات PDF وWord، وأنشئ مجلدات، واضغط مطولا واسحب للترتيب.
+• وثائقي: ارفع ملفات PDF وWord وExcel والصور (للقراءة فقط)، وأنشئ مجلدات، واضغط مطولا واسحب للترتيب.
 • رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
 
 تسجيل الغيابات
@@ -882,7 +882,7 @@ class _ExcelHomeState extends State<ExcelHome> {
   int startRow = 1;
   int startCol = 1; // first filled column of each row (across mode)
   int fills = 0;
-  bool showFields = true; // name, surname and start column
+  bool showFields = false; // name, surname and start column
   int tapCount = 0;
   String tappedCell = '';
   Timer? tapTimer;
@@ -1122,7 +1122,6 @@ class _ExcelHomeState extends State<ExcelHome> {
     targetColumn = selectedCol;
     startCol = selectedCol;
     fills = 0;
-    showFields = true;
     showTableStart();
   }
 
