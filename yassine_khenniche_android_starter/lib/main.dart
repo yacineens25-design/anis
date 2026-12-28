@@ -416,7 +416,8 @@ const String userGuide = """
 • استورد الملف. يُحفظ عملك في ملفاتي المحفوظة.
 • اختر الاسم واللقب وخانة البداية، أو اضغط مطولا على خانة.
 • ضغطتان لعرض النص، و3 ضغطات للتصحيح، وإصبعان للتكبير.
-• عنوان العمود يظهر تحت ورقة العمل، ويمكن تحديد سطره بالضغط المطول.
+• عنوان العمود يظهر تحت ورقة العمل، ويؤخذ من الجدول.
+• اضغط على التلميذ الحالي لإخفاء خانات الأعمدة أو إظهارها.
 • صدّر الملف بعد التعبئة.
 
 تقييم المكتسبات (زر يظهر بعد رفع الملف)
@@ -879,7 +880,9 @@ class _ExcelHomeState extends State<ExcelHome> {
   List<List<String>> rows = [];
   int selectedRow = 1;
   int startRow = 1;
-  int? headerRow; // chosen from the long-press menu; null = automatic
+  int startCol = 1; // first filled column of each row (across mode)
+  int fills = 0;
+  bool showFields = true; // name, surname and start column
   int tapCount = 0;
   String tappedCell = '';
   Timer? tapTimer;
@@ -1115,9 +1118,11 @@ class _ExcelHomeState extends State<ExcelHome> {
     }
     selectedRow = rows.length > 1 ? 1 : 0;
     startRow = selectedRow;
-    headerRow = null;
     selectedCol = rows.isNotEmpty && rows.first.length > 1 ? 1 : 0;
     targetColumn = selectedCol;
+    startCol = selectedCol;
+    fills = 0;
+    showFields = true;
     showTableStart();
   }
 
@@ -1243,8 +1248,7 @@ class _ExcelHomeState extends State<ExcelHome> {
             targetColumn < rows[r].length
         ? rows[r][targetColumn].trim()
         : '';
-    if (headerRow != null) return at(headerRow!);
-    // Otherwise the nearest written cell above the start cell.
+    // The nearest written cell above the start cell.
     for (var r = startRow - 1; r >= 0; r--) {
       if (at(r).isNotEmpty) return at(r);
     }
@@ -1259,33 +1263,51 @@ class _ExcelHomeState extends State<ExcelHome> {
   }
 
   void _moveNext() {
+    fills++;
+    if (fills == 2) showFields = false;
+    var lastRow = rows.length - 1;
+    while (lastRow > 0 &&
+        (cell(lastRow, nameColumn).trim().isEmpty ||
+            (nameColumn2 != null && cell(lastRow, nameColumn2!).trim().isEmpty))) {
+      lastRow--;
+    }
+    final width = rows.isEmpty ? 0 : rows.first.length;
+    var next = targetColumn + 1;
+    while (next == nameColumn || next == nameColumn2) {
+      next++;
+    }
     if (verticalMove) {
-      var lastRow = rows.length - 1;
-      while (lastRow > 0 &&
-          (cell(lastRow, nameColumn).trim().isEmpty ||
-              (nameColumn2 != null && cell(lastRow, nameColumn2!).trim().isEmpty))) {
-        lastRow--;
-      }
       if (selectedRow < lastRow) {
         selectedRow++;
         return;
       }
-      var next = targetColumn + 1;
-      while (next == nameColumn || next == nameColumn2) {
-        next++;
-      }
-      if (next < rows.first.length) {
+      if (next < width) {
         targetColumn = next;
         selectedCol = next;
         selectedRow = startRow < rows.length ? startRow : 0;
       } else {
         _message(tx('اكتملت تعبئة كل الأعمدة', 'All columns are filled'));
       }
-    } else {
-      final maxCols = rows.isEmpty ? 0 : rows.first.length;
-      selectedCol = selectedCol + 1 < maxCols ? selectedCol + 1 : selectedCol;
-      targetColumn = selectedCol;
+      return;
     }
+    // The row ends at the last column that has a title above the start row.
+    var end = width - 1;
+    for (var r = startRow - 1; r >= 0; r--) {
+      final last = rows[r].lastIndexWhere((v) => v.trim().isNotEmpty);
+      if (last >= startCol) {
+        end = last;
+        break;
+      }
+    }
+    if (next <= end) {
+      targetColumn = next;
+    } else if (selectedRow < lastRow) {
+      selectedRow++;
+      targetColumn = startCol;
+    } else {
+      _message(tx('اكتملت تعبئة كل الأسطر', 'All rows are filled'));
+    }
+    selectedCol = targetColumn;
   }
 
   void _message(String text) {
@@ -1326,16 +1348,12 @@ class _ExcelHomeState extends State<ExcelHome> {
           option('start', Icons.play_arrow, tx('خانة بداية التعبئة', 'Start cell')),
           option('surname', Icons.badge, tx('اللقب', 'Surname')),
           option('name', Icons.person, tx('الاسم', 'Name')),
-          option('title', Icons.title, tx('عنوان العمود', 'Column title')),
         ]);
       },
     );
     if (choice == null || !mounted) return;
     if (choice == 'start') {
       setStartCell(r, c);
-    } else if (choice == 'title') {
-      // The whole row becomes the titles row, so each column shows its own.
-      setState(() => headerRow = r);
     } else {
       setState(() {
         if (choice == 'name') {
@@ -1355,6 +1373,8 @@ class _ExcelHomeState extends State<ExcelHome> {
       startRow = r;
       selectedCol = c;
       targetColumn = c;
+      startCol = c;
+      fills = 0;
     });
     _message(tx('تم تحديد خانة بداية التعبئة', 'Start cell selected'));
   }
@@ -1415,6 +1435,8 @@ class _ExcelHomeState extends State<ExcelHome> {
           startRow = r;
           selectedCol = c;
           targetColumn = c;
+          startCol = c;
+          fills = 0;
         });
       }
     });
@@ -1565,10 +1587,21 @@ class _ExcelHomeState extends State<ExcelHome> {
             Card(child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(tx('التلميذ الحالي', 'Current student'), style: TextStyle(color: accent)),
-                Text(student, style: const TextStyle(
-                  fontSize: 22, fontWeight: FontWeight.bold)),
-                Row(children: [
+                InkWell(
+                  onTap: () => setState(() => showFields = !showFields),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(tx('التلميذ الحالي', 'Current student'), style: TextStyle(color: accent)),
+                        Text(student, style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
+                ),
+                if (showFields) Row(children: [
                   Expanded(child: DropdownButtonFormField<int>(
                     isExpanded: true,
                     style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface),
@@ -1599,7 +1632,11 @@ class _ExcelHomeState extends State<ExcelHome> {
                     decoration: InputDecoration(labelText: tx('خانة بداية التعبئة', 'Start column'), labelStyle: const TextStyle(fontSize: 13)),
                     items: List.generate(headers.length, (i) =>
                       DropdownMenuItem(value: i, child: Text(headers[i].isEmpty ? 'عمود ${i + 1}' : shortText(headers[i]), overflow: TextOverflow.ellipsis))),
-                    onChanged: (v) => setState(() => targetColumn = v ?? 0),
+                    onChanged: (v) => setState(() {
+                      targetColumn = v ?? 0;
+                      startCol = targetColumn;
+                      fills = 0;
+                    }),
                   )),
                 ]),
               ]),
