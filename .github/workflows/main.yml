@@ -139,6 +139,13 @@ jobs:
             echo '}'
           } >> build.gradle.kts
 
+      - name: Get the Word viewer scripts
+        run: |
+          mkdir -p "$APP_DIR/assets"
+          cd "$APP_DIR/assets"
+          curl -fsSL --retry 5 -o jszip.min.js https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js
+          curl -fsSL --retry 5 -o docx-preview.min.js https://cdn.jsdelivr.net/npm/docx-preview@0.3.5/dist/docx-preview.min.js
+
       - name: Build APK
         run: |
           cd "$APP_DIR"
