@@ -17,6 +17,7 @@ dependencies:
   share_plus: ^10.1.4
   flutter_local_notifications: 17.2.4
   timezone: ^0.9.4
+  webview_flutter: ^4.10.0
   archive: ^3.6.1
   xml: ^6.5.0
 
@@ -27,3 +28,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/
