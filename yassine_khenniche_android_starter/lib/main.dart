@@ -401,7 +401,7 @@ List<int> patchXlsx(List<int> original,
 const String userGuide = """
 الصفحة الرئيسية
 • أربعة أقسام: تسجيل الغيابات، التعبئة الصوتية لملفات Excel، الملاحظات، وثائقي.
-• رمز المسنن: الإعدادات. وأسفل الشاشة التاريخ الهجري والميلادي.
+• رمز المسنن: الإعدادات. وفوق الشعار التاريخ الهجري والميلادي.
 
 تسجيل الغيابات
 • استورد قائمة التلاميذ. زر القسم: إضافة قسم أو اسم، وحذفهما.
@@ -632,7 +632,9 @@ void openSettings(BuildContext context) {
 
 // Arithmetic Hijri calendar: may differ by a day or two from moon sighting.
 class DateFooter extends StatelessWidget {
-  const DateFooter({super.key, this.scrolling = false});
+  const DateFooter(
+      {super.key, this.scrolling = false, this.delay = Duration.zero});
+  final Duration delay;
   final bool scrolling;
 
   String text(DateTime now) {
@@ -669,7 +671,8 @@ class DateFooter extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: scrolling
-              ? MarqueeLine(text(DateTime.now()).replaceAll('\n', '  -  '))
+              ? MarqueeLine(text(DateTime.now()).replaceAll('\n', '  -  '),
+                  delay: delay)
               : Text(text(DateTime.now()),
                   textAlign: TextAlign.center,
                   textDirection: TextDirection.rtl,
@@ -722,7 +725,8 @@ Future<void> editHijri(BuildContext context) async {
 
 // One line that moves from left to right, in a new colour each time.
 class MarqueeLine extends StatefulWidget {
-  const MarqueeLine(this.text, {super.key});
+  const MarqueeLine(this.text, {super.key, this.delay = Duration.zero});
+  final Duration delay;
   final String text;
   @override
   State<MarqueeLine> createState() => _MarqueeLineState();
@@ -733,6 +737,7 @@ class _MarqueeLineState extends State<MarqueeLine>
   static const colors = [Colors.red, Colors.green, Colors.blue,
     Colors.orange, Colors.purple, Colors.teal];
   int turn = 0;
+  bool waiting = false;
   late final AnimationController move =
       AnimationController(vsync: this, duration: const Duration(seconds: 12));
 
@@ -745,7 +750,16 @@ class _MarqueeLineState extends State<MarqueeLine>
         move.forward(from: 0);
       }
     });
-    move.forward();
+    waiting = widget.delay > Duration.zero;
+    if (waiting) {
+      Future.delayed(widget.delay, () {
+        if (!mounted) return;
+        setState(() => waiting = false);
+        move.forward();
+      });
+    } else {
+      move.forward();
+    }
   }
 
   @override
@@ -757,13 +771,27 @@ class _MarqueeLineState extends State<MarqueeLine>
   @override
   Widget build(BuildContext context) {
     final style = DefaultTextStyle.of(context).style.copyWith(
-        fontSize: 12, color: colors[turn], fontWeight: FontWeight.bold);
+        fontSize: 12,
+        color: waiting ? Colors.teal : colors[turn],
+        fontWeight: FontWeight.bold);
     final painter = TextPainter(
       text: TextSpan(text: widget.text, style: style),
       textDirection: TextDirection.rtl,
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
+    if (waiting) {
+      return SizedBox(
+        height: painter.height,
+        width: double.infinity,
+        child: Text(widget.text,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            textDirection: TextDirection.rtl),
+      );
+    }
     return SizedBox(
       height: painter.height,
       child: LayoutBuilder(
@@ -843,11 +871,12 @@ class HomePage extends StatelessWidget {
           Text('ياسين خنيش', style: TextStyle(fontWeight: FontWeight.bold)),
           Text('YACINE KHENNICHE', style: TextStyle(fontSize: 10, color: gold)),
         ])),
-        bottomNavigationBar: const DateFooter(),
         body: SingleChildScrollView(
           child: Column(children: [
+            // One line: still for 7 seconds, then moving.
+            const DateFooter(scrolling: true, delay: Duration(seconds: 7)),
             const Padding(
-              padding: EdgeInsets.fromLTRB(8, 8, 8, 0),
+              padding: EdgeInsets.fromLTRB(8, 0, 8, 0),
               child: SchoolBanner(compact: true),
             ),
             Padding(
