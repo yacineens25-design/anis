@@ -214,7 +214,13 @@ Future<_Book> _read(File file) async {
     for (var r = 0; r <= lastRow; r++) {
       tops.add(tops.last + (heights[r] ?? baseHeight * 4 / 3));
     }
-    final rtl = _one(xml, 'sheetView')?.getAttribute('rightToLeft') == '1';
+    final flag = _one(xml, 'sheetView')?.getAttribute('rightToLeft');
+    final words = values.values.where((v) => !v.$2 && v.$1.isNotEmpty);
+    final rtl = flag != null
+        ? flag == '1' || flag == 'true'
+        : words.where((v) => RegExp('[\u0600-\u06FF]').hasMatch(v.$1)).length *
+                2 >
+            words.length;
     final cells = <_Cell>[];
     for (var r = 0; r <= lastRow; r++) {
       for (var c = 0; c <= lastCol; c++) {
@@ -224,8 +230,7 @@ Future<_Book> _read(File file) async {
         final width = lefts[c2 + 1] - lefts[c];
         final height = tops[r2 + 1] - tops[r];
         if (width == 0 || height == 0) continue;
-        final left = rtl ? lefts.last - lefts[c2 + 1] : lefts[c];
-        cells.add(_Cell(Rect.fromLTWH(left, tops[r], width, height), text,
+        cells.add(_Cell(Rect.fromLTWH(lefts[c], tops[r], width, height), text,
             number, style));
       }
     }
@@ -248,6 +253,7 @@ class _SheetScreenState extends State<SheetScreen> {
   final zoom = TransformationController();
   int current = 0;
   int? placed;
+  final Set<int> flipped = {};
 
   @override
   void dispose() {
@@ -255,7 +261,7 @@ class _SheetScreenState extends State<SheetScreen> {
     super.dispose();
   }
 
-  Widget cell(_Book b, _Cell c, bool rtl) {
+  Widget cell(_Book b, _Cell c, bool rtl, double total) {
     final xf = c.style < b.xfs.length ? b.xfs[c.style] : null;
     x.XmlElement? pick(List<x.XmlElement> list, String id) {
       final i = _int(xf, id);
@@ -296,7 +302,10 @@ class _SheetScreenState extends State<SheetScreen> {
     final size = double.tryParse(
             _one(font, 'sz')?.getAttribute('val') ?? '') ?? 11;
     return Positioned.fromRect(
-      rect: c.rect,
+      rect: rtl
+          ? Rect.fromLTWH(total - c.rect.right, c.rect.top, c.rect.width,
+              c.rect.height)
+          : c.rect,
       child: Container(
         alignment: Alignment(ax, ay),
         padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -333,7 +342,18 @@ class _SheetScreenState extends State<SheetScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.file.uri.pathSegments.last)),
+      appBar: AppBar(
+          title: Text(widget.file.uri.pathSegments.last),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.swap_horiz),
+              tooltip: 'عكس اتجاه الجدول',
+              onPressed: () => setState(() {
+                if (!flipped.remove(current)) flipped.add(current);
+                placed = null;
+              }),
+            ),
+          ]),
       body: FutureBuilder<_Book>(
         future: book,
         builder: (context, result) {
@@ -346,6 +366,7 @@ class _SheetScreenState extends State<SheetScreen> {
           }
           if (b.sheets.isEmpty) return const Center(child: Text('ملف فارغ'));
           final sheet = b.sheets[current];
+          final rtl = sheet.rtl != flipped.contains(current);
           return Column(children: [
             Expanded(
               child: ColoredBox(
@@ -355,7 +376,7 @@ class _SheetScreenState extends State<SheetScreen> {
                   if (placed != current) {
                     placed = current;
                     zoom.value = Matrix4.identity()
-                      ..translate(sheet.rtl
+                      ..translate(rtl
                           ? view.maxWidth - sheet.size.width
                           : 0.0);
                   }
@@ -368,7 +389,8 @@ class _SheetScreenState extends State<SheetScreen> {
                     child: SizedBox.fromSize(
                       size: sheet.size,
                       child: Stack(children: [
-                        for (final c in sheet.cells) cell(b, c, sheet.rtl),
+                        for (final c in sheet.cells)
+                          cell(b, c, rtl, sheet.size.width),
                       ]),
                     ),
                   );
