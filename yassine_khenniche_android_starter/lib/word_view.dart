@@ -1,15 +1,60 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:xml/xml.dart' as x;
 
 import 'word_edit.dart';
 
 // Draws the Word pages (fonts, tables, pictures) with docx-preview, offline.
+// Makes every word tappable and reports where the tapped word is.
+const _editJs = r'''
+function yNorm(t){return t.replace(/\s+/g,"");}
+function yPrepare(){
+  document.querySelectorAll("#doc article p").forEach(function(p){
+    var w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT),nodes=[];
+    while(w.nextNode()){nodes.push(w.currentNode);}
+    nodes.forEach(function(n){
+      if(!yNorm(n.textContent)){return;}
+      var f=document.createDocumentFragment();
+      n.textContent.split(/(\s+)/).forEach(function(part){
+        if(!part){return;}
+        if(!yNorm(part)){f.appendChild(document.createTextNode(part));return;}
+        var s=document.createElement("span");s.className="yw";s.textContent=part;
+        f.appendChild(s);
+      });
+      n.replaceWith(f);
+    });
+  });
+}
+document.addEventListener("click",function(e){
+  var hit=e.target.closest(".yw");if(!hit){return;}
+  var p=hit.closest("p"),spans=Array.from(p.querySelectorAll(".yw"));
+  var full=p.textContent,pos=[],from=0;
+  spans.forEach(function(s){
+    var at=full.indexOf(s.textContent,from);pos.push(at);from=at+s.textContent.length;
+  });
+  var a=spans.indexOf(hit),b=a;
+  while(a>0&&pos[a-1]+spans[a-1].textContent.length===pos[a]){a--;}
+  while(b<spans.length-1&&pos[b]+spans[b].textContent.length===pos[b+1]){b++;}
+  window.ySel=spans.slice(a,b+1);
+  var word=window.ySel.map(function(s){return s.textContent;}).join("");
+  var text=yNorm(full);
+  var all=Array.from(document.querySelectorAll("#doc article p"))
+    .filter(function(q){return yNorm(q.textContent)===text;});
+  Edit.postMessage(JSON.stringify({text:text,n:all.indexOf(p),
+    start:yNorm(full.slice(0,pos[a])).length,word:word}));
+});
+function yReplace(v){
+  window.ySel.forEach(function(s,i){s.textContent=i?"":v;});
+}
+''';
+
 class WordScreen extends StatefulWidget {
   const WordScreen({super.key, required this.file});
   final File file;
@@ -20,11 +65,136 @@ class WordScreen extends StatefulWidget {
 class _WordScreenState extends State<WordScreen> {
   final WebViewController web = WebViewController();
   String error = '';
+  List<int> current = []; // the document with the edits
+  File? copy; // edits are saved here; the original stays untouched
 
   @override
   void initState() {
     super.initState();
     load();
+  }
+
+  static final _space = RegExp(r'\s');
+
+  Future<void> editWord(String message) async {
+    final info = jsonDecode(message) as Map;
+    final old = '${info['word']}';
+    var value = old;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        content: TextFormField(
+            initialValue: old,
+            autofocus: true,
+            textDirection: TextDirection.rtl,
+            onChanged: (v) => value = v),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: () => Navigator.pop(d, value),
+              child: const Text('تم')),
+        ],
+      ),
+    );
+    if (result == null || result == old || !mounted) return;
+    try {
+      if (!await apply(info['text'] as String, info['n'] as int,
+          info['start'] as int, old.length, result)) {
+        return say('لا يمكن تعديل هذا الموضع');
+      }
+      await web.runJavaScript('yReplace(${jsonEncode(result)})');
+    } catch (e) {
+      say('تعذر التعديل: $e');
+    }
+  }
+
+  // Replaces one word inside its text pieces, keeping each piece's style.
+  Future<bool> apply(
+      String text, int n, int start, int length, String value) async {
+    final archive = zip.ZipDecoder().decodeBytes(current);
+    final xml = x.XmlDocument.parse(utf8.decode(
+        archive.findFile('word/document.xml')!.content as List<int>));
+    List<x.XmlElement> pieces(x.XmlElement p) => p.descendants
+        .whereType<x.XmlElement>()
+        .where((t) =>
+            t.name.local == 't' &&
+            t.ancestors
+                    .whereType<x.XmlElement>()
+                    .firstWhere((a) => a.name.local == 'p') ==
+                p)
+        .toList();
+    final same = xml.descendants
+        .whereType<x.XmlElement>()
+        .where((e) =>
+            e.name.local == 'p' &&
+            pieces(e).map((t) => t.innerText).join().replaceAll(_space, '') ==
+                text)
+        .toList();
+    if (same.isEmpty) return false;
+    final target = same[n.clamp(0, same.length - 1)];
+    var seen = 0, left = length;
+    var placed = false;
+    for (final t in pieces(target)) {
+      final out = StringBuffer();
+      var touched = false;
+      for (final ch in t.innerText.split('')) {
+        final solid = !_space.hasMatch(ch);
+        if (solid && seen >= start && left > 0) {
+          if (!placed) out.write(value);
+          placed = true;
+          touched = true;
+          left--;
+        } else {
+          out.write(ch);
+        }
+        if (solid) seen++;
+      }
+      if (touched) {
+        t.innerText = out.toString();
+        t.setAttribute('xml:space', 'preserve');
+      }
+    }
+    if (!placed) return false;
+    final data = utf8.encode(xml.toXmlString());
+    archive.addFile(zip.ArchiveFile('word/document.xml', data.length, data));
+    current = zip.ZipEncoder().encode(archive)!;
+    await save();
+    return true;
+  }
+
+  Future<void> save() async {
+    if (copy == null) {
+      final path = widget.file.path;
+      final base = path.substring(0, path.length - '.docx'.length);
+      if (base.contains(' - معدل')) {
+        copy = widget.file;
+      } else {
+        var file = File('$base - معدل.docx');
+        for (var i = 2; await file.exists(); i++) {
+          file = File('$base - معدل ($i).docx');
+        }
+        copy = file;
+      }
+    }
+    await copy!.writeAsBytes(current, flush: true);
+  }
+
+  // Lets the person choose where to put the file on the phone.
+  Future<void> export() async {
+    try {
+      final name = (copy ?? widget.file).path.split('/').last;
+      final path = await FilePicker.platform
+          .saveFile(fileName: name, bytes: Uint8List.fromList(current));
+      if (path != null) say('تم التصدير إلى الهاتف');
+    } catch (e) {
+      say('تعذر التصدير: $e');
+    }
+  }
+
+  void say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   // Floating tables are written before the text shown above them. Their
@@ -68,6 +238,9 @@ class _WordScreenState extends State<WordScreen> {
       final bytes = await widget.file.readAsBytes();
       final data = base64Encode(bytes);
       final floating = jsonEncode(floatingTables(bytes));
+      current = bytes;
+      await web.addJavaScriptChannel('Edit',
+          onMessageReceived: (message) => editWord(message.message));
       await web.setJavaScriptMode(JavaScriptMode.unrestricted);
       await web.enableZoom(true);
       await web.loadHtmlString('''
@@ -77,7 +250,7 @@ class _WordScreenState extends State<WordScreen> {
 #doc{width:max-content}
 .docx-wrapper{align-items:flex-start!important;padding:8px!important}
 .docx-wrapper>section.docx{margin-bottom:8px!important}</style>
-<script>$zipLib</script><script>$docLib</script></head>
+<script>$zipLib</script><script>$docLib</script><script>$_editJs</script></head>
 <body><div id="msg">...</div><div id="doc"></div><script>
 var bytes=Uint8Array.from(atob("$data"),function(c){return c.charCodeAt(0)});
 var msg=document.getElementById("msg");
@@ -111,6 +284,7 @@ docx.renderAsync(bytes,document.getElementById("doc"),null,
     d.style.marginLeft=(-left)+"px";
     var fit=document.documentElement.clientWidth/(right-left+8);
     if(fit<1){d.style.zoom=fit;}
+    yPrepare();
   },400);
 })
 .catch(function(e){msg.textContent="تعذرت قراءة الملف: "+e});
@@ -127,12 +301,18 @@ docx.renderAsync(bytes,document.getElementById("doc"),null,
           title: Text(widget.file.uri.pathSegments.last),
           actions: [
             IconButton(
-              icon: const Icon(Icons.edit),
-              tooltip: 'تعديل',
+              icon: const Icon(Icons.save_alt),
+              tooltip: 'تصدير إلى الهاتف',
+              onPressed: export,
+            ),
+            IconButton(
+              icon: const Icon(Icons.list_alt),
+              tooltip: 'تعديل من قائمة (للخانات الفارغة)',
               onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                      builder: (_) => WordEditScreen(file: widget.file))),
+                      builder: (_) =>
+                          WordEditScreen(file: copy ?? widget.file))),
             ),
           ]),
       body: error.isEmpty
