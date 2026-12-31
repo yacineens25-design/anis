@@ -50,6 +50,27 @@ document.addEventListener("click",function(e){
   Edit.postMessage(JSON.stringify({text:text,n:all.indexOf(p),
     start:yNorm(full.slice(0,pos[a])).length,word:word}));
 });
+// Arabic paragraphs read right to left; tables follow the Word settings.
+function yFormat(tables){
+  document.querySelectorAll("#doc p").forEach(function(p){
+    if(!/[\u0600-\u06FF]/.test(p.textContent)){return;}
+    p.dir="rtl";p.style.direction="rtl";p.style.unicodeBidi="isolate";
+    var a=getComputedStyle(p).textAlign;
+    if(a!=="center"&&a!=="justify"){p.style.textAlign="right";}
+  });
+  var found=document.querySelectorAll("#doc article table");
+  if(!found.length){found=document.querySelectorAll("#doc table");}
+  found.forEach(function(t,i){
+    var info=tables[i];if(!info){return;}
+    t.dir=info.rtl?"rtl":"ltr";t.style.direction=t.dir;
+    var cols=t.querySelectorAll(":scope > colgroup > col");
+    if(info.widths.length&&cols.length===info.widths.length){
+      var total=0;
+      cols.forEach(function(c,k){c.style.width=info.widths[k]+"px";total+=info.widths[k];});
+      t.style.tableLayout="fixed";t.style.width=total+"px";
+    }
+  });
+}
 function yReplace(v){
   window.ySel.forEach(function(s,i){s.textContent=i?"":v;});
 }
@@ -231,6 +252,34 @@ class _WordScreenState extends State<WordScreen> {
     return found;
   }
 
+  // Column order (right to left or not) and column widths of every table.
+  List<Map<String, Object>> tableSettings(List<int> bytes) {
+    final entry = zip.ZipDecoder()
+        .decodeBytes(bytes)
+        .findFile('word/document.xml')!;
+    final xml =
+        x.XmlDocument.parse(utf8.decode(entry.content as List<int>));
+    Iterable<x.XmlElement> children(x.XmlElement e, String name) =>
+        e.childElements.where((c) => c.name.local == name);
+    return [
+      for (final table in xml.descendants
+          .whereType<x.XmlElement>()
+          .where((e) => e.name.local == 'tbl'))
+        {
+          'rtl': children(table, 'tblPr')
+              .expand((e) => children(e, 'bidiVisual'))
+              .isNotEmpty,
+          'widths': [
+            for (final col in children(table, 'tblGrid')
+                .expand((e) => children(e, 'gridCol')))
+              for (final a
+                  in col.attributes.where((a) => a.name.local == 'w'))
+                (int.tryParse(a.value) ?? 0) / 15
+          ],
+        }
+    ];
+  }
+
   Future<void> load() async {
     try {
       final zipLib = await rootBundle.loadString('assets/jszip.min.js');
@@ -238,6 +287,7 @@ class _WordScreenState extends State<WordScreen> {
       final bytes = await widget.file.readAsBytes();
       final data = base64Encode(bytes);
       final floating = jsonEncode(floatingTables(bytes));
+      final tables = jsonEncode(tableSettings(bytes));
       current = bytes;
       await web.addJavaScriptChannel('Edit',
           onMessageReceived: (message) => editWord(message.message));
@@ -258,6 +308,7 @@ docx.renderAsync(bytes,document.getElementById("doc"),null,
   {experimental:true,breakPages:true,renderHeaders:true,renderFooters:true})
 .then(function(){
   msg.remove();
+  yFormat($tables);
   var floating=$floating;
   var tables=document.querySelectorAll("#doc article table");
   if(!tables.length){tables=document.querySelectorAll("#doc table");}
